@@ -15,14 +15,15 @@ Milestones are vertical slices: each one runs end to end (engine → bridge → 
 - [x] Highlight protection (neutral highlights, WB veto/headroom) after review on real S-Log3.
 - [x] Verified live in AE 25.3: panel loads, Create Grade from the panel, AE render = engine prediction (mean abs diff 0.0017).
 
-## M2 — Production panel UI (Tahap 2, Sonnet)
+## M2 — Production panel UI (Tahap 2, Sonnet) — DONE 2026-12-06 (belum di-commit)
 Slice: user opens panel → guided setup → picks reference → Create Grade → tweaks strength live.
 - Spectrum Dark compact UI (see `CLAUDE.md`), onboarding driven by the pre-flight `checks[].fix`.
 - Reference picker with thumbnails, detected kind + override, swatch preview, face count.
 - CST dropdowns from `color-spaces` (camera list on the left, gamut on the right, auto default gamut).
 - Live Match Strength: add JSX command `setStrength {compId, opacity}` (contract first) instead of re-running the engine.
 - Progress/steps from `createGradeFlow.onStep`, warnings shown inline, error codes mapped to friendly text.
-- Optional: show `previewPath` before/after inside the panel.
+- Optional (belum): show `previewPath` before/after inside the panel.
+- Done: Spectrum Dark panel, Setup checklist, drag & drop, Quick Library, `setStrength` / `setTexture`, friendly errors, README. Hardening: Restore/Create never delete a `[PW] Graded` precomp (footage lives inside).
 
 ## M3 — Grading quality
 - Multi-frame analysis (3–5 frames across the layer) for stable stats.

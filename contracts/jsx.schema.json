@@ -9,7 +9,7 @@
       "required": ["command"],
       "additionalProperties": false,
       "properties": {
-        "command": {"enum": ["ping", "getContext", "exportFrame", "createGrade", "restoreOriginal", "groupGrade"]},
+        "command": {"enum": ["ping", "getContext", "exportFrame", "createGrade", "restoreOriginal", "groupGrade", "setStrength", "setTexture"]},
         "args": {"type": "object"}
       }
     },
@@ -27,7 +27,7 @@
           "required": ["code", "message"],
           "additionalProperties": false,
           "properties": {
-            "code": {"enum": ["BAD_REQUEST", "NO_PROJECT", "NO_COMP", "NO_LAYER", "LAYER_NOT_FOUND", "WRITE_DENIED", "AE_ERROR"]},
+            "code": {"enum": ["BAD_REQUEST", "NO_PROJECT", "NO_COMP", "NO_LAYER", "LAYER_NOT_FOUND", "NO_GRADE", "WRITE_DENIED", "AE_ERROR"]},
             "message": {"type": "string"}
           }
         }]}
@@ -57,7 +57,9 @@
         "comp": {"oneOf": [{"type": "null"}, {"type": "object", "required": ["id", "name", "width", "height", "time", "frameRate"]}]},
         "layer": {"oneOf": [{"type": "null"}, {"type": "object", "required": ["ref", "sourcePath", "isPW"],
           "properties": {"ref": {"$ref": "#/$defs/LayerRef"}, "sourcePath": {"type": ["string", "null"]}, "isPW": {"type": "boolean"}}}]},
-        "pwLayers": {"type": "array", "items": {"type": "string"}}
+        "pwLayers": {"type": "array", "items": {"type": "string"}},
+        "grade": {"description": "Live state of the grade in the active comp (also found inside a [PW] Graded precomp); null when there is none", "oneOf": [{"type": "null"}, {"type": "object", "required": ["strength", "textureEnabled", "grouped"],
+          "properties": {"strength": {"type": "number", "description": "[PW] 03 opacity / 100, 0..1"}, "textureEnabled": {"type": "boolean", "description": "[PW] 05 visible"}, "grouped": {"type": "boolean", "description": "grade lives inside a [PW] Graded precomp"}}}]}
       }
     },
     "ExportFrameArgs": {
@@ -92,6 +94,18 @@
       "required": ["compId"],
       "additionalProperties": false,
       "properties": {"compId": {"type": "integer"}}
+    },
+    "SetStrengthArgs": {
+      "type": "object",
+      "required": ["compId", "opacity"],
+      "additionalProperties": false,
+      "properties": {"compId": {"type": "integer"}, "opacity": {"type": "number", "minimum": 0, "maximum": 100, "description": "Opacity of [PW] 03 - Film Match (= Match Strength x 100). Works inside a grouped grade too. Data: {opacity}"}}
+    },
+    "SetTextureArgs": {
+      "type": "object",
+      "required": ["compId", "enabled"],
+      "additionalProperties": false,
+      "properties": {"compId": {"type": "integer"}, "enabled": {"type": "boolean", "description": "Switch [PW] 05 - Film Texture on/off. Data: {enabled}"}}
     },
     "GroupGradeArgs": {
       "type": "object",

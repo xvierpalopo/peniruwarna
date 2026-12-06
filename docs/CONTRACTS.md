@@ -48,13 +48,15 @@ Panel calls `evalScript('peniruwarna_dispatch(' + JSON.stringify(JSON.stringify(
 | Command | args | data |
 |---|---|---|
 | `ping` | — | `{aeVersion, jsxVersion}` |
-| `getContext` | — | `{projectPath, lutDir, comp, layer:{ref:LayerRef, sourcePath, isPW}, pwLayers[]}` |
+| `getContext` | — | `{projectPath, lutDir, comp, layer:{ref:LayerRef, sourcePath, isPW}, pwLayers[], grade:{strength, textureEnabled, grouped}\|null}` |
 | `exportFrame` | `{layer, outPath}` | `{path, time, async:true}` — bridge polls the file |
 | `createGrade` | `{layer, recipe, lutPromptFallback?}` | `{created[], lutAttach:{cstIn, filmMatch}}` (`preset`, `prompt`, `skipped`, `identity`) |
-| `restoreOriginal` | `{compId}` | `{removedLayers, removedSolids}` |
+| `restoreOriginal` | `{compId}` | `{removedLayers, removedSolids}` — a grouped grade is un-graded in place; the footage layer is never deleted |
+| `setStrength` | `{compId, opacity 0..100}` | `{opacity}` — sets `[PW] 03` opacity, also inside a grouped grade |
+| `setTexture` | `{compId, enabled}` | `{enabled}` — switches `[PW] 05` |
 | `groupGrade` | `{layer}` | `{compId, compName, layerCount}` |
 
-`LayerRef = {compId, layerIndex, layerName}`; the host re-checks the name. Mutating commands run inside one undo group. Error codes: `BAD_REQUEST`, `NO_PROJECT`, `NO_COMP`, `NO_LAYER`, `LAYER_NOT_FOUND`, `WRITE_DENIED`, `AE_ERROR`.
+`LayerRef = {compId, layerIndex, layerName}`; the host re-checks the name. Mutating commands run inside one undo group. Error codes: `BAD_REQUEST`, `NO_PROJECT`, `NO_COMP`, `NO_LAYER`, `LAYER_NOT_FOUND`, `NO_GRADE`, `WRITE_DENIED`, `AE_ERROR`.
 
 ## 3. Pre-flight — `peniruwarna.preflight/1`
 Printed by `./setup.sh` and `python3 engine/peniruwarna_engine/preflight.py [--repo PATH]` (stdlib only).

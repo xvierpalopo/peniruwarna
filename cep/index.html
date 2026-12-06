@@ -1,52 +1,117 @@
 <!DOCTYPE html>
-<!-- Tahap 1 PLACEHOLDER UI: functional smoke-test surface only.
-     Final design (Adobe Spectrum Dark compact) is Tahap 2; see CLAUDE.md. -->
-<html lang="en">
+<html lang="id">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>peniruwarna</title>
-  <style>
-    body { background: #232323; color: #d6d6d6; font: 12px -apple-system, "Helvetica Neue", sans-serif; margin: 8px; }
-    fieldset { border: 1px solid #3a3a3a; margin: 0 0 8px; padding: 6px 8px; }
-    legend { color: #9a9a9a; }
-    label { display: block; margin: 4px 0; }
-    select, input[type=range], button { width: 100%; box-sizing: border-box; margin: 2px 0; }
-    select, button { background: #1b1b1b; color: #d6d6d6; border: 1px solid #444; padding: 3px; }
-    button:disabled { opacity: .5; }
-    .row { display: flex; gap: 4px; }
-    #status li.bad { color: #e07b6a; }
-    #log { white-space: pre-wrap; font: 11px Menlo, monospace; color: #9a9a9a; max-height: 160px; overflow: auto; }
-  </style>
+  <link rel="stylesheet" href="css/panel.css">
 </head>
 <body>
-  <fieldset><legend>Setup</legend><ul id="status"><li>checking…</li></ul></fieldset>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-check" viewBox="0 0 12 12"><path d="M4.6 9.3 1.8 6.5l.9-.9 1.9 1.9 4.7-4.7.9.9z"/></symbol>
+    <symbol id="i-cross" viewBox="0 0 12 12"><path d="m9.7 3.2-.9-.9L6 5.1 3.2 2.3l-.9.9L5.1 6 2.3 8.8l.9.9L6 6.9l2.8 2.8.9-.9L6.9 6z"/></symbol>
+    <symbol id="i-warn" viewBox="0 0 12 12"><path d="M6 1 .8 10.5h10.4zM5.4 4.5h1.2v3H5.4zm0 3.8h1.2v1.2H5.4z"/></symbol>
+    <symbol id="i-chev" viewBox="0 0 12 12"><path d="M4 2.5 8 6 4 9.5z"/></symbol>
+    <symbol id="i-info" viewBox="0 0 12 12"><path d="M6 1a5 5 0 1 0 0 10A5 5 0 0 0 6 1zm-.6 2.2h1.2v1.2H5.4zm0 2.4h1.2v3.2H5.4z"/></symbol>
+    <symbol id="i-image" viewBox="0 0 12 12"><path d="M1 2h10v8H1zm1 1v4.6l2.2-2.4 1.8 1.9 1.4-1.2L10 8V3zm6 .6a.9.9 0 1 0 0 1.8.9.9 0 0 0 0-1.8z"/></symbol>
+  </svg>
 
-  <fieldset><legend>Reference</legend>
-    <select id="library"></select>
-    <button id="pick">Choose Reference…</button>
-    <label>Type <select id="kind">
-      <option value="auto">Auto-detect</option>
-      <option value="film_still">Film Still</option>
-      <option value="palette_card">Palette Card</option>
-      <option value="swatch_only">Swatch Only</option>
-    </select></label>
-    <div id="refinfo"></div>
-  </fieldset>
+  <div id="app">
+    <header class="hdr">
+      <h1>peniruwarna</h1>
+      <button id="badge" class="badge" type="button" data-state="check" aria-label="Status engine"><i class="dot"></i><span id="badgeText">Memeriksa…</span></button>
+    </header>
 
-  <fieldset><legend>Color Space Transform</legend>
-    <div class="row"><select id="camera"></select><select id="gamut"></select></div>
-  </fieldset>
+    <!-- Setup checklist: shown when something required is missing, or when the badge is clicked -->
+    <main id="setupView" class="scroll" hidden>
+      <section class="sec stack">
+        <h2>Setup</h2>
+        <p id="setupLede" class="hint"></p>
+        <ul id="checks" class="checks"></ul>
+      </section>
+      <section id="setupCmdSec" class="sec stack" hidden>
+        <h2>Perbaiki dengan satu perintah</h2>
+        <div class="cmd mono" id="setupCmd"></div>
+        <ol class="steps">
+          <li>Buka Terminal, tempel perintah, tekan Return.</li>
+          <li>Tunggu sampai selesai, lalu klik Cek Ulang.</li>
+        </ol>
+        <button id="copyCmd" class="btn block" type="button">Salin perintah</button>
+      </section>
+      <section class="sec stack">
+        <button id="recheck" class="btn primary block" type="button">Cek Ulang</button>
+        <button id="closeSetup" class="btn block" type="button" hidden>Kembali ke panel</button>
+      </section>
+    </main>
 
-  <fieldset><legend>Match</legend>
-    <label>Match Strength <span id="strengthv">70%</span>
-      <input id="strength" type="range" min="0" max="100" value="70"></label>
-    <label><input id="separate" type="checkbox" checked> Separate facial skin and surroundings</label>
-    <label><input id="protect" type="checkbox" checked> Protect skin tones</label>
-  </fieldset>
+    <main id="mainView" class="scroll" hidden>
+      <section id="refSec" class="sec stack">
+        <h2>Reference</h2>
+        <button id="pick" class="btn block" type="button"><svg class="icon"><use href="#i-image"/></svg>Choose Reference…</button>
+        <p class="hint drop-hint">JPEG, PNG, atau WEBP. Bisa juga seret gambarnya ke panel.</p>
 
-  <button id="create">Create Grade</button>
-  <div class="row"><button id="restore">Restore Original</button><button id="group">Group / Pre-compose Grade</button></div>
-  <fieldset><legend>Log</legend><div id="log"></div></fieldset>
+        <div id="libWrap" hidden>
+          <button id="libToggle" class="disclosure" type="button" aria-expanded="true" aria-controls="library"><svg class="icon"><use href="#i-chev"/></svg>Library <span id="libCount" class="count"></span></button>
+          <div id="library" class="library" role="group" aria-label="Quick Library"></div>
+        </div>
+
+        <div id="refCard" class="stack" hidden>
+          <div class="preview"><img id="refImg" alt="Referensi terpilih" draggable="false"></div>
+          <div class="kindrow">
+            <span id="kindPill" class="pill"><i class="dot"></i><span id="kindText"></span></span>
+            <select id="kind" aria-label="Tipe referensi">
+              <option value="auto">Auto-detect</option>
+              <option value="palette_card">Palette Card</option>
+              <option value="film_still">Film Still</option>
+              <option value="swatch_only">Swatch Only</option>
+            </select>
+          </div>
+          <div id="strip" class="strip" role="img" aria-label="Warna hasil ekstraksi"></div>
+          <p id="refMeta" class="meta"></p>
+        </div>
+      </section>
+
+      <section class="sec stack">
+        <h2>Color Space Transform</h2>
+        <div class="cols">
+          <div class="field"><label for="camera">Camera / Log</label><select id="camera"></select></div>
+          <div class="field"><label for="gamut">Gamut</label><select id="gamut"></select></div>
+        </div>
+        <p id="cstNote" class="note" hidden><svg class="icon"><use href="#i-info"/></svg><span></span></p>
+      </section>
+
+      <section class="sec stack">
+        <h2>Grade</h2>
+        <div>
+          <div class="cap"><label for="strength">Match Strength</label></div>
+          <div class="slider-row">
+            <input id="strength" type="range" min="0" max="100" step="1" value="70">
+            <label class="num"><input id="strengthNum" type="text" inputmode="numeric" maxlength="3" value="70" aria-label="Match Strength dalam persen"><span>%</span></label>
+          </div>
+        </div>
+        <label class="check"><input id="separate" type="checkbox" checked>Separate facial skin and surroundings</label>
+        <label class="check"><input id="protect" type="checkbox" checked>Protect skin tones</label>
+        <label id="texRow" class="switch off" title="Aktif setelah Create Grade"><span>Film Texture</span><input id="texture" type="checkbox" role="switch" disabled></label>
+        <p id="ctxNote" class="note" hidden><svg class="icon"><use href="#i-info"/></svg><span></span></p>
+      </section>
+    </main>
+
+    <footer id="dock" class="dock" hidden>
+      <div id="banner" class="banner" role="status" aria-live="polite" hidden></div>
+      <div id="progress" class="progress" hidden>
+        <div class="row"><b id="progLabel"></b><span id="progTime"></span></div>
+        <div class="bar"><i id="progBar"></i></div>
+      </div>
+      <p id="blocker" class="blocker" hidden></p>
+      <button id="create" class="btn primary block" type="button">Create Grade</button>
+      <div class="pair">
+        <button id="group" class="btn" type="button">Group / Pre-compose Grade</button>
+        <button id="restore" class="btn" type="button">Restore Original</button>
+      </div>
+    </footer>
+  </div>
+
+  <div class="veil" aria-hidden="true">Lepaskan gambar untuk memakainya sebagai referensi</div>
 
   <script src="js/main.js"></script>
 </body>

@@ -57,7 +57,7 @@ Panel debugging: Chrome DevTools at http://localhost:8088 (`cep/.debug`).
 ## Tahap 2 UI rules (Sonnet)
 - Visual style: **Adobe Spectrum Dark Mode, compact** panel density (AE panel, not a web page). No landing-page layouts, hero sections, marketing copy or decorative animation.
 - Keep `cep/js/bridge.js` as the only way the UI reaches Python or JSX; extend contracts before adding commands.
-- `cep/index.html` + `cep/js/main.js` are Tahap 1 placeholders and may be replaced entirely.
+- Panel = `cep/index.html` + `cep/css/panel.css` + `cep/js/main.js` (DOM) + `cep/js/panel-logic.js` (pure copy/state, covered by `cep/test/panel-logic.test.js`). A `[PW] Graded - …` precomp holds the user's footage: `createGrade`/`restoreOriginal` must never delete it.
 
 ## Docs
 `docs/GLOSSARY.md` (one term = one meaning), `docs/PLAN.md` (milestones), `docs/CONTRACTS.md`, `docs/HANDOFF.md` (status + next steps).

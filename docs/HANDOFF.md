@@ -1,4 +1,50 @@
-# Handoff — Tahap 1 (Opus) → Tahap 2 (Sonnet)
+# Handoff — Tahap 2 (Sonnet) selesai, siap review
+
+Status 2026-12-06: **M2 done, belum di-commit.** Panel produksi Spectrum Dark compact menggantikan placeholder Tahap 1. Detail Tahap 1 ada di bagian bawah.
+
+## Tahap 2: yang berubah
+| Area | File | Isi |
+|---|---|---|
+| UI | `cep/index.html`, `cep/css/panel.css`, `cep/js/main.js` | Header + badge Ready / Perlu Setup, Setup checklist (salin perintah + Cek Ulang), Reference (Choose, drag & drop, Quick Library, preview, badge tipe + override, strip swatch), CST dua dropdown (gamut otomatis, catatan D-Log M), Match Strength (slider + angka), skin options, sakelar Film Texture, dock Create Grade / Group / Restore dengan progres 4 langkah + detik berjalan |
+| Logika murni | `cep/js/panel-logic.js` + `cep/test/panel-logic.test.js` | Teks error/warning ramah, model setup, empty state, alasan Create Grade nonaktif |
+| Kontrak | `contracts/jsx.schema.json`, `docs/CONTRACTS.md` | JSX baru: `setStrength {compId, opacity}`, `setTexture {compId, enabled}`; `getContext.grade {strength, textureEnabled, grouped}`; error `NO_GRADE` |
+| Host | `cep/jsx/peniruwarna.jsx` | Perintah di atas + perbaikan keamanan footage (lihat bawah) |
+| Dokumen | `README.md` | Panduan pasang + pakai (Indonesia) |
+Engine (`engine/`), `bridge.js`, dan `contracts/engine|preflight.schema.json` tidak diubah.
+
+## Perbaikan keamanan footage (ditemukan saat verifikasi)
+`groupGrade` memasukkan footage ke precomp `[PW] Graded - X`. Di Tahap 1 `restoreOriginal` (dan `createGrade`) menghapus semua layer berawalan `[PW] `, jadi setelah Group, Restore akan menghapus precomp **beserta footage di dalamnya**. Sekarang:
+- `pw_isGroup` (nama berawalan `[PW] Graded - ` dan sumbernya comp) tidak pernah dihapus oleh `createGrade`/`restoreOriginal`, dan tidak ikut di-group lagi.
+- `restoreOriginal` pada grade yang sudah di-group menghapus layer grade di dalam precomp, lalu mengganti nama layer menjadi nama footage dan comp menjadi `<nama> precomp`. Footage tetap terbungkus precomp (tidak di-unwrap: ExtendScript tidak punya API un-precompose).
+
+## Bukti verifikasi (AE 25.3, 2026-12-06)
+| Cek | Hasil |
+|---|---|
+| `npm test` | ES3 gate lolos; Node 20 (10 bridge + 10 panel-logic); Python 86 |
+| Panel di AE | Ready; Library 7 thumbnail; pilih referensi → badge Palette Card 98 %, strip 10 warna |
+| Create Grade dari panel (4.mp4, 1440x2560) | 5 layer `[PW]`, progres `3/4 · Menghitung warna…`, banner sukses; Film Texture mati |
+| Strength live | slider 40 → opacity `[PW] 03` = 40; 55 setelah Group juga mengubah layer di dalam precomp |
+| Film Texture | sakelar menyalakan `[PW] 05` |
+| Group → Restore | footage `4.mp4` tetap ada; layer `[PW]` hilang |
+| Create → Restore tanpa Group | footage utuh, 5 layer hilang |
+| Empty/error | tanpa comp: "Belum ada composition aktif…"; tanpa layer: "Pilih satu layer footage…"; drop `.gif`: "Format tidak didukung…"; `.jpg` rusak: engine `UNSUPPORTED_IMAGE`; setup checklist dengan `.venv` disembunyikan sementara → Perlu Setup, 2 baris merah + perintah; dipulihkan → Ready |
+| Layout | lebar 320 dan 260 (kelas `narrow` bila < 280 px: kolom ditumpuk), tanpa overflow horizontal; dock lengket di bawah, konten bergulir |
+| Folder read-only | mtime + ukuran `Film Color Palette/`, `Clip Film/`, `REAL SLOG/` identik sebelum dan sesudah |
+Project AE uji dikembalikan ke kosong dan preferensi panel (localStorage) direset.
+
+## Belum diverifikasi / catatan
+- Tinggi panel < 420 px: dock (±130 px) memakan separuh layar; konten tetap bisa digulir.
+- Drag & drop asli dari Finder tidak diuji (hanya event sintetis untuk format salah); jalur `file.path` bergantung CEP `--enable-nodejs`.
+- Setiap `setStrength` = satu langkah Undo (aturan undo group); slider memakai antrean latest-wins agar AE tidak menumpuk.
+- Tampilan di tema AE terang tidak dirancang (panel tetap gelap).
+- Teks UI: kontrol berbahasa Inggris (kosakata Pocket Grade), panduan dan pesan berbahasa Indonesia, semua di `panel-logic.js` / `index.html`.
+
+## Saran lanjut (M3)
+Lihat `docs/PLAN.md`. Tambahan dari Tahap 2: un-precompose sungguhan untuk Restore (butuh copy layer ke comp induk), uji drag & drop Finder, pratinjau sebelum/sesudah (`previewPath`) di panel.
+
+---
+
+## Tahap 1 (Opus) → Tahap 2 (Sonnet), arsip
 
 Status 2026-12-06: **M1 done.** Engine, contracts, JSX core, CEP scaffold built and verified live in After Effects 25.3 on Apple Silicon. Committed as the first commit on `main`.
 

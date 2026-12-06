@@ -18,6 +18,7 @@ var PW_NAMES = {
     skinTweak: "[PW] 04 - Skin & Color Tweak",
     filmTexture: "[PW] 05 - Film Texture"
 };
+var PW_GROUP_PREFIX = PW_PREFIX + "Graded - ";
 var PW_ORDER = ["cstIn", "preBalance", "filmMatch", "skinTweak", "filmTexture"];
 
 /* ------------------------------------------------------------------ JSON (ES3) */
@@ -200,12 +201,36 @@ function pw_set(effect, matchName, value) {
     return p;
 }
 
+/* A [PW] Graded precomp holds the user's footage: it is never a grade layer and must not be deleted. */
+function pw_isGroup(layer) {
+    return pw_startsWith(layer.name, PW_GROUP_PREFIX) && layer.source instanceof CompItem;
+}
+
 function pw_removePWLayers(comp) {
     var removed = 0, i;
     for (i = comp.numLayers; i >= 1; i--) {
-        if (pw_isPW(comp.layer(i))) { comp.layer(i).remove(); removed++; }
+        if (pw_isPW(comp.layer(i)) && !pw_isGroup(comp.layer(i))) { comp.layer(i).remove(); removed++; }
     }
     return removed;
+}
+
+function pw_findByName(comp, name) {
+    var i;
+    for (i = 1; i <= comp.numLayers; i++) {
+        if (comp.layer(i).name === name) { return comp.layer(i); }
+    }
+    return null;
+}
+
+/* Where the grade lives: the comp itself, or a [PW] Graded precomp inside it. */
+function pw_gradeComp(comp) {
+    var i, L;
+    if (pw_findByName(comp, PW_NAMES.filmMatch)) { return { comp: comp, grouped: false }; }
+    for (i = 1; i <= comp.numLayers; i++) {
+        L = comp.layer(i);
+        if (pw_isGroup(L) && pw_findByName(L.source, PW_NAMES.filmMatch)) { return { comp: L.source, grouped: true }; }
+    }
+    return null;
 }
 
 /* Solids created for [PW] adjustment layers that nothing uses any more. */
@@ -271,7 +296,8 @@ function pw_cmd_ping() {
 
 function pw_cmd_getContext() {
     var comp, layer = null, sel, i, below;
-    var data = { projectPath: null, lutDir: pw_lutDir(), comp: null, layer: null, pwLayers: [] };
+    var data = { projectPath: null, lutDir: pw_lutDir(), comp: null, layer: null, pwLayers: [], grade: null };
+    var g;
     if (!app.project) { return data; }
     data.projectPath = app.project.file ? app.project.file.fsName : null;
     comp = app.project.activeItem;
@@ -279,10 +305,19 @@ function pw_cmd_getContext() {
     data.comp = { id: comp.id, name: comp.name, width: comp.width, height: comp.height,
         time: comp.time, frameRate: comp.frameRate };
     data.pwLayers = pw_pwLayerNames(comp);
+    g = pw_gradeComp(comp);
+    if (g) {
+        data.grade = {
+            strength: pw_findByName(g.comp, PW_NAMES.filmMatch).property("ADBE Transform Group").property("ADBE Opacity").value / 100,
+            textureEnabled: pw_findByName(g.comp, PW_NAMES.filmTexture) ? pw_findByName(g.comp, PW_NAMES.filmTexture).enabled : false,
+            grouped: g.grouped
+        };
+    }
     sel = comp.selectedLayers;
     for (i = 0; i < sel.length; i++) {
         if (!pw_isPW(sel[i])) { layer = sel[i]; break; }
     }
+    if (!layer && sel.length && pw_isGroup(sel[0])) { return data; }
     if (!layer && sel.length) {
         /* A [PW] layer is selected: the graded footage is the first non-[PW] layer below it. */
         for (below = sel[0].index + 1; below <= comp.numLayers; below++) {
@@ -377,16 +412,43 @@ function pw_cmd_createGrade(args) {
 }
 
 function pw_cmd_restoreOriginal(args) {
-    var comp = pw_compById(args.compId);
-    var layers = pw_removePWLayers(comp);
+    var comp = pw_compById(args.compId), layers = 0, i, L, name;
+    /* A grouped grade wraps the footage: strip the grade inside the precomp, never delete the precomp. */
+    for (i = 1; i <= comp.numLayers; i++) {
+        L = comp.layer(i);
+        if (pw_isGroup(L)) {
+            layers += pw_removePWLayers(L.source);
+            name = L.name.substr(PW_GROUP_PREFIX.length) || "footage";
+            L.source.name = name + " precomp";
+            L.name = name;
+        }
+    }
+    layers += pw_removePWLayers(comp);
     return { removedLayers: layers, removedSolids: pw_removeOrphanSolids() };
+}
+
+function pw_cmd_setStrength(args) {
+    var g = pw_gradeComp(pw_compById(args.compId)), v = args.opacity;
+    if (typeof v !== "number" || v < 0 || v > 100) { throw new PwError("BAD_REQUEST", "opacity must be a number from 0 to 100"); }
+    if (!g) { throw new PwError("NO_GRADE", "No peniruwarna grade in this composition"); }
+    pw_findByName(g.comp, PW_NAMES.filmMatch).property("ADBE Transform Group").property("ADBE Opacity").setValue(v);
+    return { opacity: v };
+}
+
+function pw_cmd_setTexture(args) {
+    var g = pw_gradeComp(pw_compById(args.compId)), L;
+    if (typeof args.enabled !== "boolean") { throw new PwError("BAD_REQUEST", "enabled must be true or false"); }
+    L = g ? pw_findByName(g.comp, PW_NAMES.filmTexture) : null;
+    if (!L) { throw new PwError("NO_GRADE", "No peniruwarna grade in this composition"); }
+    L.enabled = args.enabled;
+    return { enabled: args.enabled };
 }
 
 function pw_cmd_groupGrade(args) {
     var r = pw_resolveLayer(args.layer), comp = r.comp, target = r.layer;
     var idx = [], i, name, newComp;
     for (i = 1; i <= comp.numLayers; i++) {
-        if (pw_isPW(comp.layer(i)) || comp.layer(i) === target) { idx.push(i); }
+        if ((pw_isPW(comp.layer(i)) && !pw_isGroup(comp.layer(i))) || comp.layer(i) === target) { idx.push(i); }
     }
     if (idx.length < 2) { throw new PwError("BAD_REQUEST", "No [PW] grade above '" + target.name + "'"); }
     name = PW_PREFIX + "Graded - " + target.name;
@@ -400,7 +462,9 @@ var PW_COMMANDS = {
     exportFrame: { fn: pw_cmd_exportFrame, undo: false },
     createGrade: { fn: pw_cmd_createGrade, undo: true },
     restoreOriginal: { fn: pw_cmd_restoreOriginal, undo: true },
-    groupGrade: { fn: pw_cmd_groupGrade, undo: true }
+    groupGrade: { fn: pw_cmd_groupGrade, undo: true },
+    setStrength: { fn: pw_cmd_setStrength, undo: true },
+    setTexture: { fn: pw_cmd_setTexture, undo: true }
 };
 
 /* ------------------------------------------------------------------ entry */
