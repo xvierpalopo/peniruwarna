@@ -1,6 +1,7 @@
-# Handoff — Tahap 5: Deep Color Engine v4 (uncommitted di branch `tahap-5-deep-color-v4`, menunggu review visual user)
+# Handoff — Tahap 5: Deep Color Engine v4 (merged & pushed ke `origin/main` @ `a27518e`)
 
-Status 2026-12-07: **Fase 0–4 selesai**, belum di-commit / belum di-push (menunggu review visual user pada `.audit/v4_comparison/`).
+Status 2026-12-07: **Save-point pertama v4 sudah di-merge ke `main` dan di-push ke `https://github.com/xvierpalopo/peniruwarna.git` (`origin/main`)**.
+Catatan tindak lanjut sesi berikutnya (setelah restart MacBook): perbaiki regresi kecil `clip4` yang sedikit lebih terang pada referensi gelap (`images_4`/`images_5`/`images_6`) di sesi terpisah.
 Laporan perbandingan lengkap: `.audit/v4_comparison/COMPARISON_V3_V4.md` + 42 gambar JPEG 90 % (maks lebar 1920 px) `[Referensi] | [v3 Lama] | [v4 Baru]` (6 klip nyata × 7 referensi).
 Laporan live AE 25.3 + TV-range parity: `.audit/v4_ae_verify.json`. Total artefak eksperimen v4 baru hanya **~31 MB** (`.calibration_data/v4_*` 24,6 MB + `.audit/v4_*` 6,6 MB; SSD 92–93 % < 94 %).
 
