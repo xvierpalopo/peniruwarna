@@ -1,0 +1,26 @@
+# Test footage: large, read-only, never committed
+Clip Film/
+REAL SLOG/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node
+node_modules/
+
+# Build / dist artifacts
+dist/
+build/
+*.zxp
+
+# Generated LUTs / temp frames / presets
+*.cube
+*.ffx.tmp
+peniruwarna_luts/
+.tmp/
+
+# macOS
+.DS_Store

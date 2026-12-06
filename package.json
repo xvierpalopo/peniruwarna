@@ -1,0 +1,15 @@
+{
+  "name": "peniruwarna",
+  "version": "0.1.0",
+  "private": true,
+  "description": "After Effects 2025 CEP panel: film colour matching (Tahap 1 scaffold)",
+  "scripts": {
+    "check:jsx": "node scripts/check-jsx-es3.mjs cep/jsx/peniruwarna.jsx",
+    "test:node": "node --test cep/test/*.test.js",
+    "test:py": "cd engine && ../.venv/bin/python -m pytest -q",
+    "test": "npm run check:jsx && npm run test:node && npm run test:py"
+  },
+  "devDependencies": {
+    "acorn": "8.14.0"
+  }
+}

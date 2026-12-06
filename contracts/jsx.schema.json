@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "peniruwarna.jsx/1",
+  "title": "CEP panel <-> ExtendScript host (cep/jsx/peniruwarna.jsx)",
+  "description": "Panel calls evalScript('peniruwarna_dispatch(' + JSON.stringify(JSON.stringify(req)) + ')'). The host returns a JSON string Response. Every mutating command runs inside one undo group named 'peniruwarna: <command>'.",
+  "$defs": {
+    "Request": {
+      "type": "object",
+      "required": ["command"],
+      "additionalProperties": false,
+      "properties": {
+        "command": {"enum": ["ping", "getContext", "exportFrame", "createGrade", "restoreOriginal", "groupGrade"]},
+        "args": {"type": "object"}
+      }
+    },
+    "Response": {
+      "type": "object",
+      "required": ["contract", "ok", "command", "data", "error"],
+      "additionalProperties": false,
+      "properties": {
+        "contract": {"const": "peniruwarna.jsx/1"},
+        "ok": {"type": "boolean"},
+        "command": {"type": "string"},
+        "data": {"type": ["object", "null"]},
+        "error": {"oneOf": [{"type": "null"}, {
+          "type": "object",
+          "required": ["code", "message"],
+          "additionalProperties": false,
+          "properties": {
+            "code": {"enum": ["BAD_REQUEST", "NO_PROJECT", "NO_COMP", "NO_LAYER", "LAYER_NOT_FOUND", "WRITE_DENIED", "AE_ERROR"]},
+            "message": {"type": "string"}
+          }
+        }]}
+      }
+    },
+    "LayerRef": {
+      "type": "object",
+      "required": ["compId", "layerIndex", "layerName"],
+      "additionalProperties": false,
+      "properties": {
+        "compId": {"type": "integer", "description": "CompItem.id"},
+        "layerIndex": {"type": "integer", "minimum": 1},
+        "layerName": {"type": "string", "description": "Re-checked so a reordered timeline cannot hit the wrong layer"}
+      }
+    },
+    "PingData": {
+      "type": "object",
+      "required": ["aeVersion", "jsxVersion"],
+      "properties": {"aeVersion": {"type": "string"}, "jsxVersion": {"type": "string"}}
+    },
+    "GetContextData": {
+      "type": "object",
+      "required": ["projectPath", "lutDir", "comp", "layer", "pwLayers"],
+      "properties": {
+        "projectPath": {"type": ["string", "null"]},
+        "lutDir": {"type": "string", "description": "<aep folder>/peniruwarna_luts, or ~/Library/Application Support/peniruwarna/luts when unsaved"},
+        "comp": {"oneOf": [{"type": "null"}, {"type": "object", "required": ["id", "name", "width", "height", "time", "frameRate"]}]},
+        "layer": {"oneOf": [{"type": "null"}, {"type": "object", "required": ["ref", "sourcePath", "isPW"],
+          "properties": {"ref": {"$ref": "#/$defs/LayerRef"}, "sourcePath": {"type": ["string", "null"]}, "isPW": {"type": "boolean"}}}]},
+        "pwLayers": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "ExportFrameArgs": {
+      "type": "object",
+      "required": ["layer", "outPath"],
+      "additionalProperties": false,
+      "properties": {
+        "layer": {"$ref": "#/$defs/LayerRef"},
+        "outPath": {"type": "string", "description": "PNG path; only the target layer is visible while rendering. AE may finish writing after the call returns: the bridge polls until the file is stable."}
+      }
+    },
+    "CreateGradeArgs": {
+      "type": "object",
+      "required": ["layer", "recipe"],
+      "additionalProperties": false,
+      "properties": {
+        "layer": {"$ref": "#/$defs/LayerRef"},
+        "recipe": {"description": "GradeRecipe from peniruwarna.engine/1 (#/$defs/GradeRecipe)"},
+        "lutPromptFallback": {"type": "boolean", "description": "true: when a LUT cannot be attached silently, add Apply Color LUT and let AE ask for the file"}
+      }
+    },
+    "CreateGradeData": {
+      "type": "object",
+      "required": ["created", "lutAttach"],
+      "properties": {
+        "created": {"type": "array", "items": {"type": "string"}},
+        "lutAttach": {"type": "object", "description": "per layer: preset | prompt | skipped"}
+      }
+    },
+    "RestoreOriginalArgs": {
+      "type": "object",
+      "required": ["compId"],
+      "additionalProperties": false,
+      "properties": {"compId": {"type": "integer"}}
+    },
+    "GroupGradeArgs": {
+      "type": "object",
+      "required": ["layer"],
+      "additionalProperties": false,
+      "properties": {"layer": {"$ref": "#/$defs/LayerRef"}}
+    }
+  }
+}

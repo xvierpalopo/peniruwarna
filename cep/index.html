@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<!-- Tahap 1 PLACEHOLDER UI: functional smoke-test surface only.
+     Final design (Adobe Spectrum Dark compact) is Tahap 2; see CLAUDE.md. -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>peniruwarna</title>
+  <style>
+    body { background: #232323; color: #d6d6d6; font: 12px -apple-system, "Helvetica Neue", sans-serif; margin: 8px; }
+    fieldset { border: 1px solid #3a3a3a; margin: 0 0 8px; padding: 6px 8px; }
+    legend { color: #9a9a9a; }
+    label { display: block; margin: 4px 0; }
+    select, input[type=range], button { width: 100%; box-sizing: border-box; margin: 2px 0; }
+    select, button { background: #1b1b1b; color: #d6d6d6; border: 1px solid #444; padding: 3px; }
+    button:disabled { opacity: .5; }
+    .row { display: flex; gap: 4px; }
+    #status li.bad { color: #e07b6a; }
+    #log { white-space: pre-wrap; font: 11px Menlo, monospace; color: #9a9a9a; max-height: 160px; overflow: auto; }
+  </style>
+</head>
+<body>
+  <fieldset><legend>Setup</legend><ul id="status"><li>checking…</li></ul></fieldset>
+
+  <fieldset><legend>Reference</legend>
+    <select id="library"></select>
+    <button id="pick">Choose Reference…</button>
+    <label>Type <select id="kind">
+      <option value="auto">Auto-detect</option>
+      <option value="film_still">Film Still</option>
+      <option value="palette_card">Palette Card</option>
+      <option value="swatch_only">Swatch Only</option>
+    </select></label>
+    <div id="refinfo"></div>
+  </fieldset>
+
+  <fieldset><legend>Color Space Transform</legend>
+    <div class="row"><select id="camera"></select><select id="gamut"></select></div>
+  </fieldset>
+
+  <fieldset><legend>Match</legend>
+    <label>Match Strength <span id="strengthv">70%</span>
+      <input id="strength" type="range" min="0" max="100" value="70"></label>
+    <label><input id="separate" type="checkbox" checked> Separate facial skin and surroundings</label>
+    <label><input id="protect" type="checkbox" checked> Protect skin tones</label>
+  </fieldset>
+
+  <button id="create">Create Grade</button>
+  <div class="row"><button id="restore">Restore Original</button><button id="group">Group / Pre-compose Grade</button></div>
+  <fieldset><legend>Log</legend><div id="log"></div></fieldset>
+
+  <script src="js/main.js"></script>
+</body>
+</html>

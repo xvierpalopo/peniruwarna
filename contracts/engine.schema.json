@@ -1,0 +1,812 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "peniruwarna.engine/1",
+  "title": "Node bridge <-> Python engine (CLI, JSON over stdin/stdout)",
+  "description": "Invoke: .venv/bin/python -m peniruwarna_engine <command>. Request JSON on stdin, exactly one Envelope JSON on stdout. Exit 0 when ok, 1 when error (stdout still holds an Envelope). Logs go to stderr only.",
+  "$defs": {
+    "Envelope": {
+      "type": "object",
+      "required": [
+        "contract",
+        "ok",
+        "command",
+        "data",
+        "warnings",
+        "error",
+        "timingMs"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "contract": {
+          "const": "peniruwarna.engine/1"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "command": {
+          "enum": [
+            "preflight",
+            "color-spaces",
+            "analyze-reference",
+            "list-references",
+            "match"
+          ]
+        },
+        "data": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Warning"
+          }
+        },
+        "error": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Error"
+            }
+          ]
+        },
+        "timingMs": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "Warning": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": [
+            "NO_FACE_DETECTED",
+            "NO_REFERENCE_FACE",
+            "APPROXIMATE_CURVE",
+            "KIND_OVERRIDDEN",
+            "LOW_CONFIDENCE"
+          ]
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "Error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message",
+        "hint"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": [
+            "BAD_REQUEST",
+            "FILE_NOT_FOUND",
+            "UNSUPPORTED_IMAGE",
+            "UNSUPPORTED_COLOR_SPACE",
+            "DEPENDENCY_MISSING",
+            "ENGINE_FAILURE"
+          ]
+        },
+        "message": {
+          "type": "string"
+        },
+        "hint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "Rect": {
+      "type": "object",
+      "required": [
+        "x",
+        "y",
+        "w",
+        "h"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        },
+        "w": {
+          "type": "integer"
+        },
+        "h": {
+          "type": "integer"
+        }
+      }
+    },
+    "NormRect": {
+      "type": "object",
+      "required": [
+        "x",
+        "y",
+        "w",
+        "h",
+        "score"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "w": {
+          "type": "number"
+        },
+        "h": {
+          "type": "number"
+        },
+        "score": {
+          "type": "number"
+        }
+      }
+    },
+    "ColorSpace": {
+      "type": "object",
+      "required": [
+        "log",
+        "gamut"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "log": {
+          "enum": [
+            "rec709",
+            "slog3",
+            "slog2",
+            "vlog",
+            "log3g10",
+            "flog",
+            "flog2",
+            "clog2",
+            "clog3",
+            "applelog",
+            "dlogm"
+          ]
+        },
+        "gamut": {
+          "enum": [
+            "rec709",
+            "rec2020",
+            "sgamut3cine",
+            "sgamut",
+            "vgamut",
+            "redwidegamut",
+            "fgamut",
+            "cinemagamut",
+            "dgamut"
+          ]
+        }
+      }
+    },
+    "ReferenceKind": {
+      "enum": [
+        "auto",
+        "film_still",
+        "palette_card",
+        "swatch_only"
+      ]
+    },
+    "Swatch": {
+      "type": "object",
+      "required": [
+        "rgb",
+        "hex",
+        "oklab",
+        "weight"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "rgb": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "hex": {
+          "type": "string"
+        },
+        "oklab": {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "weight": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      }
+    },
+    "ColorSpacesRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+    },
+    "ColorSpacesData": {
+      "type": "object",
+      "required": [
+        "logs",
+        "gamuts"
+      ],
+      "properties": {
+        "logs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "label",
+              "vendor",
+              "defaultGamut",
+              "approximate"
+            ]
+          }
+        },
+        "gamuts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "label"
+            ]
+          }
+        }
+      }
+    },
+    "AnalyzeReferenceRequest": {
+      "type": "object",
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kind": {
+          "$ref": "#/$defs/ReferenceKind"
+        }
+      }
+    },
+    "ReferenceAnalysis": {
+      "type": "object",
+      "required": [
+        "path",
+        "kind",
+        "detectedKind",
+        "confidence",
+        "size",
+        "sceneRect",
+        "stripRect",
+        "swatches",
+        "faces"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "film_still",
+            "palette_card",
+            "swatch_only"
+          ]
+        },
+        "detectedKind": {
+          "enum": [
+            "film_still",
+            "palette_card",
+            "swatch_only"
+          ]
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "size": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "sceneRect": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Rect"
+            }
+          ]
+        },
+        "stripRect": {
+          "oneOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/Rect"
+            }
+          ]
+        },
+        "swatches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Swatch"
+          }
+        },
+        "faces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NormRect"
+          }
+        }
+      }
+    },
+    "ListReferencesRequest": {
+      "type": "object",
+      "required": [
+        "dir"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "ListReferencesData": {
+      "type": "object",
+      "required": [
+        "dir",
+        "items"
+      ],
+      "properties": {
+        "dir": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "path",
+              "name",
+              "detectedKind",
+              "confidence"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "detectedKind": {
+                "enum": [
+                  "film_still",
+                  "palette_card",
+                  "swatch_only",
+                  "unreadable"
+                ]
+              },
+              "confidence": {
+                "type": "number"
+              }
+            }
+          }
+        }
+      }
+    },
+    "MatchRequest": {
+      "type": "object",
+      "required": [
+        "source",
+        "reference",
+        "options",
+        "output"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "source": {
+          "type": "object",
+          "required": [
+            "framePath",
+            "colorSpace"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "framePath": {
+              "type": "string",
+              "minLength": 1
+            },
+            "colorSpace": {
+              "$ref": "#/$defs/ColorSpace"
+            }
+          }
+        },
+        "reference": {
+          "type": "object",
+          "required": [
+            "path"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string",
+              "minLength": 1
+            },
+            "kind": {
+              "$ref": "#/$defs/ReferenceKind"
+            }
+          }
+        },
+        "options": {
+          "type": "object",
+          "required": [
+            "strength",
+            "separateSkin",
+            "protectSkin"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "strength": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Match Strength 0..1 (UI 0-100 %, default 0.7)"
+            },
+            "separateSkin": {
+              "type": "boolean"
+            },
+            "protectSkin": {
+              "type": "boolean"
+            },
+            "lutSize": {
+              "const": 33
+            }
+          }
+        },
+        "output": {
+          "type": "object",
+          "required": [
+            "dir",
+            "name"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "dir": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Usually <aep folder>/peniruwarna_luts"
+            },
+            "name": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+            },
+            "previewPath": {
+              "type": "string",
+              "description": "Optional PNG of the graded source frame"
+            }
+          }
+        }
+      }
+    },
+    "GradeRecipe": {
+      "type": "object",
+      "required": [
+        "recipeVersion",
+        "source",
+        "reference",
+        "options",
+        "layers",
+        "lutStats"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "recipeVersion": {
+          "const": 1
+        },
+        "source": {
+          "type": "object",
+          "required": [
+            "framePath",
+            "colorSpace",
+            "size",
+            "faces",
+            "skinCoverage",
+            "skinHueDeg"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "framePath": {
+              "type": "string"
+            },
+            "colorSpace": {
+              "$ref": "#/$defs/ColorSpace"
+            },
+            "size": {
+              "type": "array",
+              "items": {
+                "type": "integer"
+              },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "faces": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/NormRect"
+              }
+            },
+            "skinCoverage": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "skinHueDeg": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          }
+        },
+        "reference": {
+          "$ref": "#/$defs/ReferenceAnalysis"
+        },
+        "options": {
+          "type": "object"
+        },
+        "layers": {
+          "type": "object",
+          "required": [
+            "cstIn",
+            "preBalance",
+            "filmMatch",
+            "skinTweak",
+            "filmTexture"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "cstIn": {
+              "type": "object",
+              "required": [
+                "identity",
+                "lutPath",
+                "from",
+                "to",
+                "presetPath"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "identity": {
+                  "type": "boolean"
+                },
+                "lutPath": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "from": {
+                  "$ref": "#/$defs/ColorSpace"
+                },
+                "to": {
+                  "const": "rec709"
+                },
+                "presetPath": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "AE animation preset (.ffx) carrying the CST LUT; applied with layer.applyPreset"
+                }
+              }
+            },
+            "preBalance": {
+              "type": "object",
+              "required": [
+                "exposureStops",
+                "wbGains",
+                "channelStops",
+                "bypassLinear"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "exposureStops": {
+                  "type": "number"
+                },
+                "wbGains": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3
+                },
+                "channelStops": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "description": "AE Exposure (Individual Channels, Bypass Linear Light Conversion ON) R/G/B Exposure"
+                },
+                "bypassLinear": {
+                  "const": true
+                }
+              }
+            },
+            "filmMatch": {
+              "type": "object",
+              "required": [
+                "lutPath",
+                "presetPath",
+                "lutSize",
+                "strength",
+                "opacity"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "lutPath": {
+                  "type": "string"
+                },
+                "presetPath": {
+                  "type": "string",
+                  "description": "AE animation preset (.ffx) carrying the match LUT"
+                },
+                "lutSize": {
+                  "const": 33
+                },
+                "strength": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "opacity": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100,
+                  "description": "Layer opacity = strength*100 (live Match Strength in AE)"
+                }
+              }
+            },
+            "skinTweak": {
+              "type": "object",
+              "required": [
+                "separateSkin",
+                "protectSkin",
+                "active",
+                "skinHueDeg",
+                "referenceSkinHueDeg"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "separateSkin": {
+                  "type": "boolean"
+                },
+                "protectSkin": {
+                  "type": "boolean"
+                },
+                "active": {
+                  "type": "boolean",
+                  "description": "false when no face was found"
+                },
+                "skinHueDeg": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "referenceSkinHueDeg": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "filmTexture": {
+              "type": "object",
+              "required": [
+                "enabled",
+                "grainIntensity",
+                "glowRadius",
+                "glowIntensity"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "enabled": {
+                  "const": false,
+                  "description": "User decision: created but switched off"
+                },
+                "grainIntensity": {
+                  "type": "number"
+                },
+                "glowRadius": {
+                  "type": "number"
+                },
+                "glowIntensity": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        },
+        "lutStats": {
+          "type": "object",
+          "required": [
+            "min",
+            "max",
+            "nanCount",
+            "clippedFraction"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "min": {
+              "type": "number",
+              "minimum": 0
+            },
+            "max": {
+              "type": "number",
+              "maximum": 1
+            },
+            "nanCount": {
+              "const": 0
+            },
+            "clippedFraction": {
+              "type": "number"
+            }
+          }
+        },
+        "previewPath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}
