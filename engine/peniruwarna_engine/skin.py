@@ -22,6 +22,7 @@ MODEL_PATH = os.path.join(os.path.dirname(__file__), "..", "models", "face_detec
 DETECT_MAX_SIDE = 1280
 SCORE_THRESHOLD = 0.6
 MIN_FACE_FRAC = 0.02          # ignore faces smaller than 2% of the short side
+USE_MULTI_SKIN = True         # H3: per-face Mixture-of-Gaussians for multi-race scenes
 
 
 @dataclass
@@ -42,10 +43,20 @@ class SkinModel:
     mean: np.ndarray            # OKLab (3,)
     cov: np.ndarray             # 3x3
     faces: list = field(default_factory=list)
+    clusters: list = field(default_factory=list)  # list of (mean_i, cov_i) for multi-race frames
 
     def membership(self, lab: np.ndarray) -> np.ndarray:
         """0..1 likelihood that an OKLab colour is this person's skin."""
-        d = lab.reshape(-1, 3) - self.mean
+        pts = lab.reshape(-1, 3)
+        if self.clusters:
+            ms = []
+            for m, c in self.clusters:
+                d = pts - m
+                m2 = np.einsum("ni,ij,nj->n", d, np.linalg.inv(c), d)
+                dist = np.sqrt(np.maximum(m2, 0))
+                ms.append(1.0 - smoothstep(2.0, 4.0, dist))
+            return np.maximum.reduce(ms).reshape(lab.shape[:-1])
+        d = pts - self.mean
         m2 = np.einsum("ni,ij,nj->n", d, np.linalg.inv(self.cov), d)
         dist = np.sqrt(np.maximum(m2, 0))
         return (1.0 - smoothstep(2.0, 4.0, dist)).reshape(lab.shape[:-1])
@@ -105,7 +116,7 @@ def _face_seed(lab_img: np.ndarray, face: Face) -> np.ndarray:
     return lab_img[y0:y1, x0:x1].reshape(-1, 3)
 
 
-def _robust_stats(samples: np.ndarray):
+def _robust_stats(samples: np.ndarray, cov_scale: float = 1.5):
     keep = samples
     for _ in range(3):
         med = np.median(keep, axis=0)
@@ -115,7 +126,7 @@ def _robust_stats(samples: np.ndarray):
             break
         keep = samples[ok]
     mean = keep.mean(axis=0)
-    cov = np.cov(keep.T) * 1.5 ** 2
+    cov = np.cov(keep.T) * cov_scale ** 2
     floor = np.diag([0.03, 0.010, 0.012]) ** 2
     cov = cov + floor
     return mean, cov
@@ -136,7 +147,27 @@ def build_model(rgb: np.ndarray, faces: list[Face] | None = None) -> SkinModel |
     if not seeds:
         return None
     mean, cov = _robust_stats(np.concatenate(seeds))
-    return SkinModel(mean, cov, faces)
+    clusters = []
+    if USE_MULTI_SKIN and len(seeds) >= 2:
+        groups: list[list[np.ndarray]] = []
+        g_means: list[np.ndarray] = []
+        for s in seeds:
+            if len(s) < 80:
+                continue
+            m_i, _ = _robust_stats(s)
+            merged = False
+            for idx, gm in enumerate(g_means):
+                if abs(m_i[0] - gm[0]) < 0.14 and np.hypot(m_i[1] - gm[1], m_i[2] - gm[2]) < 0.030:
+                    groups[idx].append(s)
+                    g_means[idx], _ = _robust_stats(np.concatenate(groups[idx]))
+                    merged = True
+                    break
+            if not merged:
+                groups.append([s])
+                g_means.append(m_i)
+        if len(groups) >= 2:
+            clusters = [_robust_stats(np.concatenate(g), cov_scale=1.15) for g in groups]
+    return SkinModel(mean, cov, faces, clusters)
 
 
 def person_region(shape, faces: list[Face]) -> np.ndarray:

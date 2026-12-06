@@ -14,7 +14,7 @@ from . import reference as ref
 from . import skin
 from .errors import EngineError
 
-ANALYSIS_MAX_SIDE = 960
+ANALYSIS_MAX_SIDE = 1280
 FILM_TEXTURE_DEFAULTS = {"enabled": False, "grainIntensity": 0.12, "glowRadius": 40.0, "glowIntensity": 0.15}
 
 
@@ -107,7 +107,7 @@ def run_match(req: dict):
     # 5. Film Match model -> LUTs.
     anchors = [sw.rgb for sw in ra.swatches] if ra.kind != "film_still" else None
     gm = match.build_model(src_bal, src_mask, skin_model, tgt, tgt_skin, opts["separateSkin"], opts["protectSkin"],
-                           swatches=anchors)
+                           swatches=anchors, ref_kind=ra.kind)
     table = match.bake_lut(gm)
     os.makedirs(out["dir"], exist_ok=True)
     match_path = os.path.join(out["dir"], out["name"] + "_match.cube")

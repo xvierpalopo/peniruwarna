@@ -1,6 +1,8 @@
 # Test footage: large, read-only, never committed
 Clip Film/
 REAL SLOG/
+*.mp4
+*.mov
 
 # Python
 .venv/

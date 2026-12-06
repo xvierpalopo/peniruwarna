@@ -426,7 +426,8 @@ def cst_to_rec709(rgb: np.ndarray, log_id: str, gamut_id: str) -> np.ndarray:
     if is_identity(log_id, gamut_id):
         return rgb.copy()
     lin = LOG_CURVES[log_id].decode(rgb)
-    lin = gamut_compress(lin @ gamut_matrix(gamut_id, "rec709").T, gamut_id)
+    lin_709 = (lin.reshape(-1, 3) @ gamut_matrix(gamut_id, "rec709").T).reshape(lin.shape)
+    lin = gamut_compress(lin_709, gamut_id)
     return np.clip(rec709_oetf(filmic_shoulder(lin)), 0.0, 1.0)
 
 
@@ -442,13 +443,17 @@ _M2_INV = np.linalg.inv(_M2)
 
 
 def linear_to_oklab(rgb):
-    lms = np.asarray(rgb, dtype=np.float64) @ _M1.T
-    return np.cbrt(lms) @ _M2.T
+    a = np.asarray(rgb, dtype=np.float64)
+    sh = a.shape
+    lms = a.reshape(-1, 3) @ _M1.T
+    return (np.cbrt(lms) @ _M2.T).reshape(sh)
 
 
 def oklab_to_linear(lab):
-    lms = np.asarray(lab, dtype=np.float64) @ _M2_INV.T
-    return (lms ** 3) @ _M1_INV.T
+    a = np.asarray(lab, dtype=np.float64)
+    sh = a.shape
+    lms = a.reshape(-1, 3) @ _M2_INV.T
+    return ((lms ** 3) @ _M1_INV.T).reshape(sh)
 
 
 def display709_to_oklab(v):

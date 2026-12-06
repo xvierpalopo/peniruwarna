@@ -35,11 +35,17 @@ from peniruwarna_engine import reference as ref  # noqa: E402
 
 AUDIT = os.path.join(REPO, ".audit")
 PALETTE_DIR = os.path.join(REPO, "Film Color Palette")
-CLIPS = [  # (id, path, seconds, log, gamut)
-    ("clip1", os.path.join(REPO, "Clip Film", "1.mp4"), 3.0, "rec709", "rec709"),
-    ("clip4", os.path.join(REPO, "Clip Film", "4.mp4"), 3.0, "rec709", "rec709"),
+CLIPS = [  # (id, path, seconds, log, gamut, vf_extra)
+    ("clip1", os.path.join(REPO, "Clip Film", "1.mp4"), 3.0, "rec709", "rec709", None),
+    ("clip4", os.path.join(REPO, "Clip Film", "4.mp4"), 3.0, "rec709", "rec709", None),
     ("slog3", os.path.join(REPO, "REAL SLOG", "Sony A7S III movie XAVC HS PP 8 0EV.MP4"), 2.0,
-     "slog3", "sgamut3cine"),
+     "slog3", "sgamut3cine", None),
+    ("waterfall", os.path.join(REPO, "REAL SLOG", "9960514-hd_1920_1080_30fps.mp4"), 15.0,
+     "slog3", "sgamut3cine", None),
+    ("arri_4s", os.path.join(REPO, "REAL SLOG", "Skin Colour.mov"), 4.4,
+     "arri_logc3", "awg3", "crop=iw*0.74:ih:iw*0.26:0"),
+    ("arri_7s", os.path.join(REPO, "REAL SLOG", "Skin Colour.mov"), 7.4,
+     "arri_logc3", "awg3", "crop=iw*0.74:ih:iw*0.26:0"),
 ]
 UI_DEFAULTS = {"strength": 0.7, "separateSkin": True, "protectSkin": True}
 METRIC_SIDE = 480
@@ -51,15 +57,15 @@ def extract_frames():
     out = os.path.join(AUDIT, "frames")
     os.makedirs(out, exist_ok=True)
     frames = []
-    for cid, path, t, log, gamut in CLIPS:
+    for cid, path, t, log, gamut, vf_extra in CLIPS:
         if not os.path.isfile(path):
             print("skip (missing):", path)
             continue
         png = os.path.join(out, cid + ".png")
         if not os.path.isfile(png):
-            vf = ["-vf", "scale='min(1920,iw)':-2"]
-            subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(t), "-i", path, "-frames:v", "1"] + vf + [png],
-                           check=True)
+            filt = (vf_extra + "," if vf_extra else "") + "scale='min(1920,iw)':-2"
+            subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", str(t), "-i", path, "-frames:v", "1",
+                            "-vf", filt, png], check=True)
         frames.append((cid, png, log, gamut))
     return frames
 
@@ -273,18 +279,21 @@ def save_png(path, rgb):
 def write_comparison(cmp_dir, old_tag, new_tag, old_rows, new_rows, holdout_path=None):
     """Write COMPARISON_V2_V3.md comparing old_tag vs new_tag (+ optional Holdout summary)."""
     old_map = {r["case"]: r for r in old_rows}
+    old_ver = old_tag.split("_")[0]
+    new_ver = new_tag.split("_")[0]
+    fname = f"COMPARISON_{old_ver.upper()}_{new_ver.upper()}.md"
     L = [
         f"# Perbandingan {old_tag} vs {new_tag}",
         "",
         "Jarak dalam OKLab x100, Film Match 100 % (lebih kecil = lebih mirip referensi). "
         "Kulit = geser hue kulit pada default panel (70 %, Separate + Protect). "
         "Banding = % piksel footage di sel LUT > 4x. Pink = % netral terang yang keluar kemerahan.",
-        "Gambar perbandingan di folder ini berformat JPEG kualitas 90 % (lebar maks 1920 px): "
-        "`[Referensi] | [v2 Lama] | [v3 Kalibrasi]`.",
+        f"Gambar perbandingan di folder ini berformat JPEG kualitas 90 % (lebar maks 1920 px): "
+        f"`[Referensi] | [{old_ver} Lama] | [{new_ver} Baru]`.",
         "",
-        "## 21 Kasus Lokal",
+        f"## {len(new_rows)} Kasus Lokal",
         "",
-        "| Kasus | Tone v2->v3 | Palet | Swatch | SWD | Geser hue kulit | Slope p99 | Banding % | Pink % | ms |",
+        f"| Kasus | Tone {old_ver}->{new_ver} | Palet | Swatch | SWD | Geser hue kulit | Slope p99 | Banding % | Pink % | ms |",
         "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in new_rows:
@@ -316,9 +325,9 @@ def write_comparison(cmp_dir, old_tag, new_tag, old_rows, new_rows, holdout_path
 
     L += [
         "",
-        "## Ringkasan 21 Kasus Lokal",
+        f"## Ringkasan {len(new_rows)} Kasus Lokal",
         "",
-        "| Metrik | v2 Lama | v3 Kalibrasi |",
+        f"| Metrik | {old_ver} Lama | {new_ver} Kalibrasi |",
         "|---|---|---|",
         f"| Tone (rata-rata) | {avg(old_rows, lambda r: r['g100']['tone']):.2f} | {avg(new_rows, lambda r: r['g100']['tone']):.2f} |",
         f"| Palet (rata-rata) | {avg(old_rows, lambda r: r['g100']['palette']):.2f} | {avg(new_rows, lambda r: r['g100']['palette']):.2f} |",
@@ -337,20 +346,35 @@ def write_comparison(cmp_dir, old_tag, new_tag, old_rows, new_rows, holdout_path
     ]
     if holdout_path and os.path.isfile(holdout_path):
         val = json.load(open(holdout_path))
-        ho = val["holdout"]
-        L += [
-            "",
-            f"## Skor Holdout Validation Set ({ho['v2']['n_cases']} kasus terkunci)",
-            "",
-            "| Metrik Holdout | v2 Lama | Fase 1 | v3 Kalibrasi |",
-            "|---|---|---|---|",
-            f"| Composite score (lebih kecil lebih baik) | {ho['v2']['score']:.5f} | {ho['fase1']['score']:.5f} | {ho['v3']['score']:.5f} |",
-        ]
-        for k in ("tone", "palette", "swd", "swatch", "gt_de", "hi_pink_mean",
-                  "skin_shift_mean", "skin_shift_max", "foot_steep_mean", "foot_p99_mean", "ms_mean"):
-            L.append(f"| {k} | {ho['v2']['metrics'][k]} | {ho['fase1']['metrics'][k]} | {ho['v3']['metrics'][k]} |")
-        L += ["", f"Keputusan gate Holdout: winner = `{val['winner']}` (accepted_v3_params = `{val['accepted_v3_params']}`)."]
-    with open(os.path.join(cmp_dir, "COMPARISON_V2_V3.md"), "w") as f:
+        if "holdout_expanded" in val:
+            ho = val["holdout_expanded"]
+            L += [
+                "",
+                f"## Skor Holdout Validation Set ({ho['v3']['n_cases']} kasus terkunci)",
+                "",
+                "| Metrik Holdout | v3 Lama | v4 Pre-Cal | v4 Kalibrasi |",
+                "|---|---|---|---|",
+                f"| Composite score (lebih kecil lebih baik) | {ho['v3']['score']:.5f} | {ho['v4_pre_cal']['score']:.5f} | {ho['v4_calibrated']['score']:.5f} |",
+            ]
+            for k in ("tone", "palette", "swd", "swatch", "gt_de", "hi_pink_mean",
+                      "skin_shift_mean", "skin_c_dev", "foot_steep_mean", "foot_p99_mean", "ramp_rev", "ms_mean"):
+                L.append(f"| {k} | {ho['v3']['metrics'][k]} | {ho['v4_pre_cal']['metrics'][k]} | {ho['v4_calibrated']['metrics'][k]} |")
+            L += ["", f"Keputusan gate Holdout: winner = `{val['winner']}` (accepted_v4 = `{val['accepted_v4']}`)."]
+        elif "holdout" in val:
+            ho = val["holdout"]
+            L += [
+                "",
+                f"## Skor Holdout Validation Set ({ho['v2']['n_cases']} kasus terkunci)",
+                "",
+                "| Metrik Holdout | v2 Lama | Fase 1 | v3 Kalibrasi |",
+                "|---|---|---|---|",
+                f"| Composite score (lebih kecil lebih baik) | {ho['v2']['score']:.5f} | {ho['fase1']['score']:.5f} | {ho['v3']['score']:.5f} |",
+            ]
+            for k in ("tone", "palette", "swd", "swatch", "gt_de", "hi_pink_mean",
+                      "skin_shift_mean", "skin_shift_max", "foot_steep_mean", "foot_p99_mean", "ms_mean"):
+                L.append(f"| {k} | {ho['v2']['metrics'][k]} | {ho['fase1']['metrics'][k]} | {ho['v3']['metrics'][k]} |")
+            L += ["", f"Keputusan gate Holdout: winner = `{val['winner']}` (accepted_v3_params = `{val['accepted_v3_params']}`)."]
+    with open(os.path.join(cmp_dir, fname), "w") as f:
         f.write("\n".join(L) + "\n")
 
 

@@ -116,7 +116,7 @@ def test_clip_frame_end_to_end(tmp_out):
                     str(frame)], check=True)
     recipe, _ = grade.run_match(_req(str(frame), fixture("images (1).jpeg"), tmp_out, strength=0.7,
                                      separate=True, protect=True))
-    assert recipe["source"]["size"][0] == 960
+    assert recipe["source"]["size"][0] == grade.ANALYSIS_MAX_SIDE
     assert len(recipe["source"]["faces"]) == 1
     assert recipe["lutStats"]["nanCount"] == 0
 

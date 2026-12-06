@@ -33,6 +33,7 @@ Slice: user opens panel → guided setup → picks reference → Create Grade �
 
 ## M3 — Grading quality
 - [x] Selective neutral correction for strongly tinted rooms (`clip4`) + Healthy Skin Corridor + v3 multi-criteria calibration & Holdout validation (checkpoint committed on branch `tahap-4-kalibrasi-v3`).
+- [x] Deep Color Engine v4 (`tahap-5-deep-color-v4`, uncommitted awaiting user review): H1 3-zone covariance + multi-scale 13³/25³ sliced OT at 1280px, H2 reference-intent adaptation + monochrome skin chroma relaxation + smooth `swatch_only`, H3 multi-cluster per-face skin model + `t_skin` tone harmonization, H4 cusp-aware gamut + skin-protected LUT regularizer with zero ramp reversals; verified on 39-case Locked Holdout + 5 real clips live in AE 25.3 (incl. Sony A7 III waterfall S-Log3 8-bit & ARRI Alexa LogC3 ProRes 4444 12-bit TV-range parity).
 - [ ] Multi-frame analysis (3–5 frames across the layer) for stable stats (next priority).
 - [ ] Spatial skin isolation in AE: mask or track matte on `[PW] 04` so skin-coloured objects are not protected by the colour-only LUT.
 - [ ] Real log footage tests beyond S-Log3 (V-Log, Apple Log ProRes, Canon, ARRI, BMD) incl. TV-range level check; verify D-Log M against DJI's official LUT / more DJI bodies.

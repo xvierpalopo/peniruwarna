@@ -1,4 +1,30 @@
-# Handoff — Tahap 4: koreksi netral selektif + Healthy Skin Corridor + kalibrasi v3
+# Handoff — Tahap 5: Deep Color Engine v4 (uncommitted di branch `tahap-5-deep-color-v4`, menunggu review visual user)
+
+Status 2026-12-07: **Fase 0–4 selesai**, belum di-commit / belum di-push (menunggu review visual user pada `.audit/v4_comparison/`).
+Laporan perbandingan lengkap: `.audit/v4_comparison/COMPARISON_V3_V4.md` + 42 gambar JPEG 90 % (maks lebar 1920 px) `[Referensi] | [v3 Lama] | [v4 Baru]` (6 klip nyata × 7 referensi).
+Laporan live AE 25.3 + TV-range parity: `.audit/v4_ae_verify.json`. Total artefak eksperimen v4 baru hanya **~31 MB** (`.calibration_data/v4_*` 24,6 MB + `.audit/v4_*` 6,6 MB; SSD 92–93 % < 94 %).
+
+## Tahap 5: yang berubah (hanya `engine/`, tes, alat kalibrasi/benchmark, skrip AE; kontrak & UI tidak berubah)
+| Area | File | Isi |
+|---|---|---|
+| H1 Base & OT | `engine/peniruwarna_engine/match.py`, `grade.py`, `colorspace.py` | `ANALYSIS_MAX_SIDE` 960 → 1280 px; 3-zone luminance-stratified 2×2 covariance (Shadow/Mid/High); multi-scale sliced OT (coarse 13³ + fine 25³, 52 iterasi, 36k sampel, `OT_SCALE [1.35, 2, 2]`); perbaikan 2D matmul reshape di `colorspace.py` agar aman dari segfault Accelerate 3D pada 1280 px. |
+| H2 Intent & Monochrome | `engine/peniruwarna_engine/match.py` | `ReferenceIntent` + `analyze_intent`: batas bawah eigenvalue kovariansi adaptif hingga `0.064` untuk monokrom/desaturated; pelunakan chroma kulit proporsional (`MONO_RELAX_HI=0.021`, `LO=0.007`) di `_protect` & `_hue_keep_transfer` agar wajah menyatu di look B&W/monokrom; kurva tone halus 3-titik untuk `swatch_only`. |
+| H3 Multi-Race Skin | `engine/peniruwarna_engine/skin.py`, `match.py` | Mixture-of-Gaussians per wajah (`USE_MULTI_SKIN`, `cov_scale=1.15`, pisah klaster bila `|dL| >= 0.14`) untuk adegan multi-ras seperti ARRI Alexa; harmonisasi kurva tone `t_skin` (75 % `t_env` / 25 % `t_skin`) mencegah lubang luminance di LUT 3D. |
+| H4 Gamut & Anti-Banding | `engine/peniruwarna_engine/match.py` | Cusp-aware soft gamut (`GAMUT_SOFT_MID=0.837`, `POLE=0.60`); `_regularize_lut` dengan proteksi kulit + monotonisitas luma tabung netral (`ramp_rev = 0` di seluruh Holdout). |
+| Dataset, Kalibrasi, Benchmark & AE | `engine/tools/calibrate_v4.py`, `benchmark.py`, `scripts/ae_verify_v4.py`, `engine/tests/test_v4_deep_color.py` | 95 kasus (41 Train / 15 Val / 39 Locked Holdout termasuk 30 Holdout lama + air terjun S-Log3 8-bit + ARRI LogC3 crop bersih + monokrom + `swatch_only` + dual-race + gradasi S-Log3 8-bit); bake-off H1–H4 + optimasi CPU 152,5 menit (`caffeinate -i`, 581 evaluasi, 8 worker); uji live AE 25.3 pada 5 klip nyata + audit TV-range AE vs ffmpeg. |
+
+## Bukti verifikasi Tahap 5 (2026-12-07)
+| Cek | Hasil |
+|---|---|
+| `npm test` | ES3 gate lolos; Node 20/20; Python 153/153 (146 lama + 7 baru v4) |
+| Locked Holdout Expanded (39 kasus, v3 → v4) | Composite `1.64259 → 1.51973` (`winner = v4_calibrated`, 6/6 gate lolos); tone `4.80 → 4.71`, palet `5.01 → 4.82`, SWD `3.31 → 3.23`, swatch `6.42 → 6.05`, cast `2.05 → 1.95`, pink `1.8 % → 1.4 %`, skin `2.95° → 2.89°`, skin_c_dev `0.099 → 0.062`, steep `3.75 % → 0.17 %` (-95 %), ramp_rev `10 → 0`, waktu `2200 / 3946 ms` |
+| Locked Holdout Orig 30 (v3 → v4) | Composite `1.18135 → 1.04996`; palet `4.97 → 4.81`, swatch `6.08 → 5.64`, pink `2.4 % → 1.8 %`, skin `1.91° → 1.77°`, steep `4.87 % → 0.23 %`, ramp_rev `10 → 0` |
+| Benchmark 42 kasus lokal (6 klip × 7 ref, v3 → v4) | Tone `5.07 → 4.24`, palet `5.52 → 5.42`, swatch `5.65 → 5.30`, SWD `3.04 → 2.66`, slope p99 maks `5.50 → 4.11`, banding >4x maks `4.33 % → 1.57 %`, slope node maks `10.03 → 4.82`, dahi `clip4` `0.91` (nol perak), waktu rata-rata/maks `2881 / 4343 ms` |
+| Live AE 25.3 (`scripts/ae_verify_v4.py`, 5 klip) | `clip4` diff `0.00183` (kulit `21.75° → 43.9°`, dahi `1.32`); `clip1` diff `0.00146` (+kontrol & restore); `slog3` hutan diff `0.00377`; `waterfall` S-Log3 8-bit diff `0.00204` (TV-range AE vs ffmpeg: `p0.1=0.0`, `p50=0.0`, `p99.9=0.0039`, mean `0.00114`); `arri_logc3` utuh `t=4.4s` diff `0.00243`, 7 wajah (TV-range AE vs ffmpeg: `p0.1=0.0039`, `p50=0.0`, `p99.9=0.0`, mean `0.00197`, max `0.0039`); project items `9 → 9`, `leftoverNewIds: []` |
+
+---
+
+# Arsip — Tahap 4: koreksi netral selektif + Healthy Skin Corridor + kalibrasi v3
 
 Status 2026-12-06: **Fase 1–4 + perbaikan Healthy Skin Corridor selesai**, di-commit sebagai checkpoint lokal di branch `tahap-4-kalibrasi-v3` (berangkat dari `main` @ `bbffbf3`, belum di-merge ke `main` / belum di-push).
 Laporan perbandingan lengkap: `.audit/v3_comparison/COMPARISON_V2_V3.md` + 21 gambar JPEG 90 % (maks lebar 1920 px) `[Referensi] | [v2 Lama] | [v3 Kalibrasi]`.

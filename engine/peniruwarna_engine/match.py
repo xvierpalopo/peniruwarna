@@ -27,25 +27,43 @@ TONE_WEIGHT = 0.734
 BAND_CENTERS = np.array([0.2, 0.5, 0.8])
 BAND_WIDTH = 0.158
 MIN_SAMPLES = 200
-PROTECT_AMOUNT = 0.98
-SKIN_GRID_SIGMA = 1.47    # LUT nodes: skin/environment switch spread over several cells (anti-banding)
+PROTECT_AMOUNT = 0.93
+SKIN_GRID_SIGMA = 1.13    # LUT nodes: skin/environment switch spread over several cells (anti-banding)
 HIGHLIGHT_NEUTRAL = 0.9       # share of the a/b shift removed from bright, near-neutral colours
 WB_MAX_GAIN, WB_MIN_GAIN = 1.33, 0.75
 HEADROOM = 0.98               # Pre-Balance may not push the 99.5th percentile above this
-MAX_SAMPLES = 80000
-# Residual distribution transfer (v2 -> calibrated v3)
-OT_SAMPLES = 16000
-OT_ITERATIONS = 24
-OT_SCALE = np.array([1.0, 2.0, 2.0])     # a/b weigh more in the random projections (hue matters)
+MAX_SAMPLES = 120000
+# v4 Architecture Toggle Flags (for head-to-head ablation & bake-off)
+USE_ZONE_COV = True           # H1: 3-zone luminance-stratified 2x2 covariance
+ZONE_COV_SHRINK = 1200.0
+USE_MULTISCALE_OT = True      # H1: coarse 13^3 + fine 25^3 multi-scale sliced OT
+USE_INTENT_ADAPT = True       # H2: reference-intent adaptation + monochrome skin relaxation + kind-aware
+USE_CUSP_GAMUT = True         # H4: lightness/cusp-aware perceptual gamut compression
+USE_LUT_REG = True            # H4: 3D LUT steep-cell & monotonicity anti-banding regularizer
+# Residual distribution transfer (v2 -> v3 -> v4)
+OT_SAMPLES = 36000
+OT_ITERATIONS = 52
+OT_SCALE = np.array([1.35, 2.0, 2.0])    # stronger L weight prevents cross-zone bleed; a/b weight keeps hue sharp
 OT_AMOUNT = 0.99                         # share of the residual applied where data is dense
 OT_L_SHARE = 0.80                        # residual lightness share (balances softer base tone weight)
 OT_MAX_AB, OT_MAX_L = 0.103, 0.05        # smooth caps on the residual
 OT_NEUTRAL_AB, OT_CHROMA_GAIN = 0.015, 0.776  # a/b residual <= 0.015 + 0.776 x chroma: OT may rotate hue
                                               # families but never paints near-neutrals (pink skies)
 GRID_N = 17
+GRID_COARSE = 13
+GRID_FINE = 25
 GRID_AB = 0.32                           # grid spans a, b in [-0.32, 0.32], L in [0, 1]
 GRID_SIGMA = 1.2                         # blur of the displacement field, in grid cells
+GRID_SIGMA_COARSE = 1.25
+GRID_SIGMA_FINE = 1.15
+FINE_OT_SHARE = 0.55
 CONF_K = 4.72                            # samples per (blurred) cell for ~50 % confidence
+CONF_K_FINE = 6.0
+# Reference-intent adaptation (H2)
+MONO_RELAX_HI = 0.021                    # ref p90 chroma above this: full skin chroma protection
+MONO_RELAX_LO = 0.007                    # ref p90 chroma below this: full monochrome skin chroma relaxation
+DESAT_FLOOR_MIN = 0.064                  # min covariance eigenvalue for monochrome/bleach-bypass refs
+TONE_SMOOTH_SIGMA = 0.0                  # reserved for swatch_only; film_still/palette_card use gap damping
 # Neutral axis (greys / whites follow the reference's own greys per tone band = split toning)
 NEUTRAL_C = 0.06                         # "near neutral" chroma in the reference / source statistics
 NEUTRAL_W = (0.02, 0.06)                 # input chroma where the neutral rule fades out
@@ -54,8 +72,8 @@ NEUTRAL_FALLBACK = 0.3                   # else: this share of the band's mean s
 NEUTRAL_TINT_MAX = (0.040, 0.035, 0.015)  # shadow / mid / highlight caps (clean highlights)
 HL_TINT_MAX = 0.015
 # Palette Card swatches as key-colour anchors (Opsi 3 -> calibrated v3, radius kept safe for neutrals)
-ANCHOR_AMOUNT = 0.58                     # share of the way a footage colour family moves to its swatch
-ANCHOR_RADIUS = 0.12                     # a swatch only claims a family already this close (OKLab)
+ANCHOR_AMOUNT = 0.85                     # share of the way a footage colour family moves to its swatch
+ANCHOR_RADIUS = 0.114                    # a swatch only claims a family already this close (OKLab)
 ANCHOR_SIGMA = 0.045                     # reach of each anchor around its family centre
 ANCHOR_K = 8
 ANCHOR_SOFT = 0.03                       # softmin width when several swatches are near one family
@@ -66,9 +84,9 @@ NEUTRAL_CAST_SIGMA = 0.045               # chroma weighting when estimating ambi
 NEUTRAL_CAST_STRENGTH = 0.825            # share of detected non-skin room cast removed inside LUT
 NEUTRAL_CAST_CAP = 0.06                  # max OKLab magnitude of selective neutral cast removal
 NEUTRAL_CAST_FADE = (0.045, 0.11)        # input chroma where selective cast removal fades out
-HL_CAST_CLEAN = 0.712                    # share of bright non-skin source cast stripped before safe ref tint
-HL_SPEC_ROLLOFF = 0.864                  # soft-knee chroma roll-off on NON-SKIN bright pink/magenta glare only
-HL_SPEC_CEIL = 0.0155                    # target OKLab chroma ceiling for non-skin bright pink/magenta glare
+HL_CAST_CLEAN = 0.74                     # share of bright non-skin source cast stripped before safe ref tint
+HL_SPEC_ROLLOFF = 0.90                   # soft-knee chroma roll-off on NON-SKIN bright pink/magenta glare only
+HL_SPEC_CEIL = 0.014                     # target OKLab chroma ceiling for non-skin bright pink/magenta glare
 HL_L_RANGE = (0.68, 0.88)                # lightness ramp for highlight neutrality
 HL_C_RANGE = (0.03, 0.08)                # chroma fade-out for highlight neutrality
 # Healthy Skin Corridor (OKLab hue deg across Fitzpatrick I..VI: ~38..60 deg)
@@ -90,14 +108,42 @@ def _sqrtm_psd(m):
 
 
 @dataclass
+class ReferenceIntent:
+    p50_c: float
+    p90_c: float
+    monochrome_score: float   # 0 = colorful, 1 = pure monochrome/B&W
+    desat_score: float        # 0 = normal/vivid, 1 = strongly desaturated
+    l_med: float
+    l_p05: float
+    l_p95: float
+    split_strength: float
+    ref_kind: str = "film_still"
+
+
+def analyze_intent(tgt_lab: np.ndarray, ref_kind: str = "film_still") -> ReferenceIntent:
+    c = np.hypot(tgt_lab[:, 1], tgt_lab[:, 2])
+    p50_c = float(np.percentile(c, 50))
+    p90_c = float(np.percentile(c, 90))
+    mono = float(skinmod.smoothstep(MONO_RELAX_HI, MONO_RELAX_LO, p90_c))
+    desat = float(skinmod.smoothstep(0.050, 0.018, p90_c))
+    l_p05, l_med, l_p95 = [float(v) for v in np.percentile(tgt_lab[:, 0], [5, 50, 95])]
+    lo = tgt_lab[tgt_lab[:, 0] < np.percentile(tgt_lab[:, 0], 33), 1:]
+    hi = tgt_lab[tgt_lab[:, 0] > np.percentile(tgt_lab[:, 0], 67), 1:]
+    split = float(np.linalg.norm(lo.mean(0) - hi.mean(0))) if (len(lo) > 10 and len(hi) > 10) else 0.0
+    return ReferenceIntent(p50_c, p90_c, mono, desat, l_med, l_p05, l_p95, split, ref_kind)
+
+
+@dataclass
 class Transfer:
     lx: np.ndarray
     ly: np.ndarray
     src_means: np.ndarray   # 3 bands x 2
     tgt_means: np.ndarray
-    ab_matrix: np.ndarray   # 2x2
-    field: np.ndarray | None = None   # GRID_N^3 x 3 residual displacement (already confidence-weighted)
+    ab_matrix: np.ndarray   # 2x2 global
+    field: np.ndarray | None = None        # coarse or single residual displacement
     neutral_tints: np.ndarray | None = None   # 3 bands x 2: a/b the near-neutral colours move by
+    ab_matrices: np.ndarray | None = None  # optional 3 x 2 x 2 luminance-stratified covariance (H1)
+    field_fine: np.ndarray | None = None   # optional GRID_FINE^3 x 3 fine residual (H1)
 
     def apply_base(self, lab):
         lab = np.asarray(lab, dtype=np.float64)
@@ -106,9 +152,15 @@ class Transfer:
         out[:, 0] = L
         w_src = _band_weights(lab[:, 0])
         w_tgt = _band_weights(L)
-        ms = w_src @ self.src_means
         mt = w_tgt @ self.tgt_means
-        out[:, 1:] = (lab[:, 1:] - ms) @ self.ab_matrix.T + mt
+        if self.ab_matrices is not None:
+            ab = np.zeros_like(lab[:, 1:])
+            for k in range(3):
+                ab += w_src[:, k:k + 1] * ((lab[:, 1:] - self.src_means[k]) @ self.ab_matrices[k].T)
+            out[:, 1:] = ab + mt
+        else:
+            ms = w_src @ self.src_means
+            out[:, 1:] = (lab[:, 1:] - ms) @ self.ab_matrix.T + mt
         return out
 
     def apply(self, lab):
@@ -117,6 +169,8 @@ class Transfer:
         chroma_in = np.hypot(lab[:, 1], lab[:, 2])
         if self.field is not None:
             r = _sample_field(self.field, out)
+            if self.field_fine is not None:
+                r = r + FINE_OT_SHARE * _sample_field(self.field_fine, out)
             r[:, 1:] = _soft_cap(r[:, 1:], OT_NEUTRAL_AB + OT_CHROMA_GAIN * chroma_in[:, None])
             out = out + r
         if self.neutral_tints is not None:
@@ -132,17 +186,19 @@ class Transfer:
 
 
 # ------------------------------------------------------------------ residual distribution transfer
-def _grid_coords(lab):
+def _grid_coords(lab, grid_n=None):
+    n = GRID_N if grid_n is None else grid_n
     g = np.empty_like(lab)
-    g[:, 0] = lab[:, 0] * (GRID_N - 1)
-    g[:, 1:] = (lab[:, 1:] + GRID_AB) / (2 * GRID_AB) * (GRID_N - 1)
-    return np.clip(g, 0, GRID_N - 1)
+    g[:, 0] = lab[:, 0] * (n - 1)
+    g[:, 1:] = (lab[:, 1:] + GRID_AB) / (2 * GRID_AB) * (n - 1)
+    return np.clip(g, 0, n - 1)
 
 
 def _sample_field(field, lab):
-    """Trilinear lookup of a GRID_N^3 x C field at OKLab points."""
-    g = _grid_coords(lab)
-    i0 = np.minimum(np.floor(g).astype(int), GRID_N - 2)
+    """Trilinear lookup of an N^3 x C field at OKLab points."""
+    n = field.shape[0]
+    g = _grid_coords(lab, n)
+    i0 = np.minimum(np.floor(g).astype(int), n - 2)
     f = g - i0
     out = np.zeros((len(lab), field.shape[-1]))
     for dl in (0, 1):
@@ -195,26 +251,60 @@ def _soft_cap(v, limit):
     return v * np.where(norm > 1e-12, limit * np.tanh(norm / limit) / np.maximum(norm, 1e-12), 1.0)
 
 
+def _splat_field(x, d, grid_n, sigma, conf_k, amount, max_ab, max_l):
+    idx = np.clip(np.round(_grid_coords(x, grid_n)).astype(int), 0, grid_n - 1)
+    acc = np.zeros((grid_n, grid_n, grid_n, 4))
+    np.add.at(acc, (idx[:, 0], idx[:, 1], idx[:, 2]), np.column_stack([d, np.ones(len(d))]))
+    acc = _blur3(acc, sigma)
+    cnt = acc[..., 3:]
+    mean_d = acc[..., :3] / np.maximum(cnt, 1e-9)
+    conf = cnt / (cnt + conf_k * len(x) / 16000.0)
+    field = mean_d * conf * amount
+    field[..., 1:] = _soft_cap(field[..., 1:], max_ab)
+    field[..., :1] = max_l * np.tanh(field[..., :1] / max(max_l, 1e-6))
+    return field
+
+
 def _residual_field(base_out, tgt_lab):
-    """Smooth OKLab displacement that carries base_out onto the reference distribution."""
+    """Smooth OKLab displacement that carries base_out onto the reference distribution.
+    Returns (field_coarse, field_fine_or_None)."""
     x = _subsample(base_out, OT_SAMPLES, seed=1)
     t = _subsample(tgt_lab, OT_SAMPLES, seed=2)
     d = _idt(x, t) - x
     d[:, 0] *= OT_L_SHARE
-    idx = np.clip(np.round(_grid_coords(x)).astype(int), 0, GRID_N - 1)
-    acc = np.zeros((GRID_N, GRID_N, GRID_N, 4))
-    np.add.at(acc, (idx[:, 0], idx[:, 1], idx[:, 2]), np.column_stack([d, np.ones(len(d))]))
-    acc = _blur3(acc)
-    cnt = acc[..., 3:]
-    mean_d = acc[..., :3] / np.maximum(cnt, 1e-9)
-    conf = cnt / (cnt + CONF_K * len(x) / 16000.0)
-    field = mean_d * conf * OT_AMOUNT
-    field[..., 1:] = _soft_cap(field[..., 1:], OT_MAX_AB)
-    field[..., :1] = OT_MAX_L * np.tanh(field[..., :1] / OT_MAX_L)
-    return field
+    if USE_MULTISCALE_OT:
+        coarse = _splat_field(x, d, GRID_COARSE, GRID_SIGMA_COARSE, CONF_K, OT_AMOUNT, OT_MAX_AB, OT_MAX_L)
+        d_res = d - _sample_field(coarse, x)
+        fine = _splat_field(x, d_res, GRID_FINE, GRID_SIGMA_FINE, CONF_K_FINE, OT_AMOUNT,
+                            OT_MAX_AB * 0.65, OT_MAX_L * 0.65)
+        return coarse, fine
+    single = _splat_field(x, d, GRID_N, GRID_SIGMA, CONF_K, OT_AMOUNT, OT_MAX_AB, OT_MAX_L)
+    return single, None
 
 
-def _tone_curve(src_L, tgt_L):
+def _smooth_1d(y, sigma):
+    if sigma <= 0.1:
+        return y
+    r = int(np.ceil(3 * sigma))
+    k = np.exp(-0.5 * (np.arange(-r, r + 1) / sigma) ** 2)
+    k /= k.sum()
+    yp = np.pad(y, r, mode="edge")
+    return np.convolve(yp, k, mode="valid")
+
+
+def _tone_curve(src_L, tgt_L, intent: ReferenceIntent | None = None):
+    if USE_INTENT_ADAPT and intent is not None and intent.ref_kind == "swatch_only":
+        # Swatch-only references have 5-10 flat blocks: use a smooth 3-point parametric curve
+        # instead of a noisy quantile staircase.
+        s05, s50, s95 = [float(v) for v in np.percentile(src_L, [5, 50, 95])]
+        t05, t50, t95 = intent.l_p05, intent.l_med, intent.l_p95
+        xs = np.array([0.0, max(0.02, s05), np.clip(s50, 0.1, 0.9), min(0.98, s95), 1.0])
+        ys = np.array([max(0.0, t05 - s05), t05, t50, t95, min(1.0, t95 + (1.0 - s95))])
+        xs, idx = np.unique(xs, return_index=True)
+        ys = np.maximum.accumulate(np.clip(ys[idx], 0.0, 1.0))
+        y = xs + (0.45 * TONE_WEIGHT) * (ys - xs)
+        return _limit_code_slope(xs, np.maximum.accumulate(y), smooth_sigma=2.5)
+
     q = np.linspace(0.01, 0.99, 33)
     xs, ys = np.quantile(src_L, q), np.quantile(tgt_L, q)
     xs, idx = np.unique(xs, return_index=True)
@@ -227,7 +317,7 @@ def _tone_curve(src_L, tgt_L):
         y = np.concatenate([[y[0]], y[0] + np.cumsum(dy)])
     y = np.clip(y, 0, 1)
     y = x + TONE_WEIGHT * (y - x)
-    return _limit_code_slope(x, np.maximum.accumulate(y))
+    return _limit_code_slope(x, np.maximum.accumulate(y), smooth_sigma=TONE_SMOOTH_SIGMA)
 
 
 CODE_SLOPE = (0.3, 4.0)   # tone-curve slope limits measured on the grey axis in display code values
@@ -241,7 +331,7 @@ def _grey_code(L):
     return cs.rec709_oetf(np.clip(L, 0, 1) ** 3)
 
 
-def _limit_code_slope(x, y):
+def _limit_code_slope(x, y, smooth_sigma=0.0):
     """The same L curve, re-limited where the picture lives: display code values.
 
     Near black a small L lift is a huge code-value stretch (lifted film blacks gave ~9x: noise and
@@ -249,6 +339,8 @@ def _limit_code_slope(x, y):
     c = np.linspace(0.0, 1.0, 129)
     lc = _grey_L(c)
     yc = _grey_code(np.interp(lc, x, y))
+    if smooth_sigma > 0.1:
+        yc = _smooth_1d(yc, smooth_sigma)
     dc = np.diff(c)
     for _ in range(6):
         d = np.clip(np.diff(yc), CODE_SLOPE[0] * dc, CODE_SLOPE[1] * dc)
@@ -257,23 +349,51 @@ def _limit_code_slope(x, y):
     return lc, _grey_L(yc)
 
 
-def fit_transfer(src_lab, tgt_lab) -> Transfer:
+def _mk_cov_map(cs_m, ct_m, cov_min, cov_max=1.8):
+    s_half = _sqrtm_psd(cs_m)
+    s_inv = np.linalg.inv(s_half)
+    T = s_inv @ _sqrtm_psd(s_half @ ct_m @ s_half) @ s_inv
+    vals, vecs = np.linalg.eigh((T + T.T) / 2)
+    return (vecs * np.clip(vals, cov_min, cov_max)) @ vecs.T
+
+
+def fit_transfer(src_lab, tgt_lab, intent: ReferenceIntent | None = None) -> Transfer:
     if len(src_lab) < MIN_SAMPLES or len(tgt_lab) < MIN_SAMPLES:
         return Transfer.identity()
-    lx, ly = _tone_curve(src_lab[:, 0], tgt_lab[:, 0])
+    cov_min = 0.5
+    if USE_INTENT_ADAPT and intent is not None:
+        cov_min = 0.50 * (1.0 - (1.0 - DESAT_FLOOR_MIN / 0.50) * intent.desat_score)
+    lx, ly = _tone_curve(src_lab[:, 0], tgt_lab[:, 0], intent=intent)
+    w_src_orig = _band_weights(src_lab[:, 0])
     ws = _band_weights(np.interp(src_lab[:, 0], lx, ly))
     wt = _band_weights(tgt_lab[:, 0])
     src_means = (ws.T @ src_lab[:, 1:]) / (ws.sum(axis=0)[:, None] + 1e-9)
     tgt_means = (wt.T @ tgt_lab[:, 1:]) / (wt.sum(axis=0)[:, None] + 1e-9)
-    cs_ = np.cov((src_lab[:, 1:] - _band_weights(src_lab[:, 0]) @ src_means).T) + np.eye(2) * 1e-5
-    ct = np.cov((tgt_lab[:, 1:] - wt @ tgt_means).T) + np.eye(2) * 1e-5
-    s_half = _sqrtm_psd(cs_)
-    s_inv = np.linalg.inv(s_half)
-    T = s_inv @ _sqrtm_psd(s_half @ ct @ s_half) @ s_inv
-    vals, vecs = np.linalg.eigh((T + T.T) / 2)
-    T = (vecs * np.clip(vals, 0.5, 1.8)) @ vecs.T
-    tr = Transfer(lx, ly, src_means, tgt_means, T)
-    tr.field = _residual_field(tr.apply_base(src_lab), tgt_lab)
+    src_c = src_lab[:, 1:] - w_src_orig @ src_means
+    tgt_c = tgt_lab[:, 1:] - wt @ tgt_means
+    cs_ = np.cov(src_c.T) + np.eye(2) * 1e-5
+    ct = np.cov(tgt_c.T) + np.eye(2) * 1e-5
+    T = _mk_cov_map(cs_, ct, cov_min)
+
+    ab_matrices = None
+    if USE_ZONE_COV:
+        ab_matrices = np.empty((3, 2, 2), dtype=np.float64)
+        for k in range(3):
+            wk_s = w_src_orig[:, k]
+            wk_t = wt[:, k]
+            sum_s, sum_t = float(wk_s.sum()), float(wk_t.sum())
+            ds = src_lab[:, 1:] - src_means[k]
+            dt = tgt_lab[:, 1:] - tgt_means[k]
+            cs_k = ((ds * wk_s[:, None]).T @ ds) / max(sum_s, 1e-9) + np.eye(2) * 1e-5
+            ct_k = ((dt * wk_t[:, None]).T @ dt) / max(sum_t, 1e-9) + np.eye(2) * 1e-5
+            a_s = sum_s / (sum_s + ZONE_COV_SHRINK)
+            a_t = sum_t / (sum_t + ZONE_COV_SHRINK)
+            cs_blend = a_s * cs_k + (1.0 - a_s) * cs_
+            ct_blend = a_t * ct_k + (1.0 - a_t) * ct
+            ab_matrices[k] = _mk_cov_map(cs_blend, ct_blend, cov_min)
+
+    tr = Transfer(lx, ly, src_means, tgt_means, T, ab_matrices=ab_matrices)
+    tr.field, tr.field_fine = _residual_field(tr.apply_base(src_lab), tgt_lab)
     tr.neutral_tints = _neutral_tints(src_lab, tgt_lab, ws, wt, tgt_means - src_means)
     return tr
 
@@ -308,19 +428,7 @@ def _ang_diff(target_deg, src_deg):
     return (target_deg - src_deg + 180.0) % 360.0 - 180.0
 
 
-def skin_corridor_shift_deg(src_skin_model: skinmod.SkinModel | None, tgt_lab: np.ndarray,
-                            tgt_skin_mask: np.ndarray | None) -> float:
-    """Uniform OKLab hue recovery angle (deg) for cast-damaged skin outside the Healthy Skin Corridor.
-
-    - Skin already inside SKIN_CORRIDOR (38..60 deg, covering Fitzpatrick I..VI under normal light):
-      returns 0.0 so _protect locks strictly to the subject's natural input hue.
-    - Cast-damaged skin outside the corridor (e.g. clip4 at ~14 deg magenta or green neon cast):
-      computes a smooth rotation back into the healthy corridor (~43..54 deg, harmonised with the
-      reference mood/skin) so shadows, midtones and forehead highlights recover uniformly.
-    """
-    if src_skin_model is None:
-        return 0.0
-    h_src = float(src_skin_model.hue_deg)
+def _cluster_shift_deg(h_src: float, tgt_lab: np.ndarray, tgt_skin_mask: np.ndarray | None) -> float:
     lo, hi = SKIN_CORRIDOR
     if lo <= h_src <= hi:
         return 0.0
@@ -345,6 +453,29 @@ def skin_corridor_shift_deg(src_skin_model: skinmod.SkinModel | None, tgt_lab: n
     return float(np.clip(delta, -SKIN_RECOVERY_MAX_DEG, SKIN_RECOVERY_MAX_DEG))
 
 
+def skin_corridor_shift_deg(src_skin_model: skinmod.SkinModel | None, tgt_lab: np.ndarray,
+                            tgt_skin_mask: np.ndarray | None) -> float:
+    """Uniform OKLab hue recovery angle (deg) for cast-damaged skin outside the Healthy Skin Corridor."""
+    if src_skin_model is None:
+        return 0.0
+    return _cluster_shift_deg(float(src_skin_model.hue_deg), tgt_lab, tgt_skin_mask)
+
+
+def skin_cluster_recoveries(src_skin_model: skinmod.SkinModel | None, tgt_lab: np.ndarray,
+                            tgt_skin_mask: np.ndarray | None) -> list[tuple[float, float]]:
+    """Per-cluster (src_hue_deg, shift_deg) for multi-race frames so healthy faces stay locked
+    while only cast-damaged clusters recover."""
+    if src_skin_model is None or not getattr(src_skin_model, "clusters", None):
+        return []
+    out = []
+    for m, _ in src_skin_model.clusters:
+        h_i = float(np.degrees(np.arctan2(m[2], m[1])))
+        sh = _cluster_shift_deg(h_i, tgt_lab, tgt_skin_mask)
+        if abs(sh) > 0.1:
+            out.append((h_i, sh))
+    return out
+
+
 def _skin_recovery_weight(lab, src_hue_deg: float):
     """Smooth Gaussian hue & chroma weight spanning shadow..highlight skin, zero on neutral/other-hue walls."""
     c = np.hypot(lab[:, 1], lab[:, 2])
@@ -356,20 +487,25 @@ def _skin_recovery_weight(lab, src_hue_deg: float):
     return w_hue * w_c * w_l
 
 
-def _protect(lab_in, lab_out, hue_shift_deg: float = 0.0):
-    """Keep the input hue (+ optional healthy-corridor recovery shift), limit chroma change, keep matched L."""
+def _protect(lab_in, lab_out, hue_shift_deg=0.0, mono_relax: float = 0.0):
+    """Keep the input hue (+ optional healthy-corridor recovery shift), limit chroma change, keep matched L.
+    When mono_relax > 0 (monochrome/B&W reference), relax the chroma floor proportionally so faces
+    desaturate naturally with the frame instead of staying artificially orange."""
     out = lab_out.copy()
     c_in = np.hypot(lab_in[:, 1], lab_in[:, 2])
     c_out = np.hypot(lab_out[:, 1], lab_out[:, 2])
-    c = np.clip(c_out, 0.85 * c_in, 1.15 * c_in)
+    c_min = (1.0 - np.clip(mono_relax, 0.0, 1.0)) * 0.90 * c_in
+    c = np.clip(c_out, c_min, 1.15 * c_in)
     h = np.arctan2(lab_in[:, 2], lab_in[:, 1]) + np.radians(hue_shift_deg)
     out[:, 1], out[:, 2] = c * np.cos(h), c * np.sin(h)
     return out
 
 
-def _hue_keep_transfer(env: Transfer) -> Transfer:
-    """Tone from the environment match, colour untouched (skin target missing)."""
-    return Transfer(env.lx, env.ly, np.zeros((3, 2)), np.zeros((3, 2)), np.eye(2))
+def _hue_keep_transfer(env: Transfer, mono_relax: float = 0.0) -> Transfer:
+    """Tone from the environment match, colour untouched (skin target missing),
+    except proportional chroma relaxation when the reference is monochrome/B&W."""
+    scale = 1.0 - 0.90 * float(np.clip(mono_relax, 0.0, 1.0))
+    return Transfer(env.lx, env.ly, np.zeros((3, 2)), np.zeros((3, 2)), np.eye(2) * scale)
 
 
 # ------------------------------------------------------------------ model
@@ -387,6 +523,8 @@ class GradeModel:
     neutral_cast: np.ndarray | None = None  # ambient non-skin room cast (a, b) removed selectively
     spec_l0: float = 0.68        # exposure-adapted bright-highlight onset in pre-balanced OKLab L
     skin_recovery_deg: float = 0.0  # smooth healthy-corridor hue recovery for cast-damaged skin (0 when healthy)
+    mono_relax: float = 0.0      # H2+H3: proportional skin chroma relaxation on monochrome/B&W references
+    cluster_recoveries: list | None = None  # H3: per-cluster [(hue_deg, shift_deg), ...]
 
     def apply(self, lab, skin_w=None):
         """skin_w: optional precomputed skin membership (bake_lut passes a grid-smoothed one)."""
@@ -394,9 +532,25 @@ class GradeModel:
         if self.skin_model is not None and skin_w is None:
             skin_w = self.skin_model.membership(lab)
         skin_guard = skinmod.smoothstep(0.05, 0.55, skin_w) if self.skin_model is not None else np.zeros(len(lab))
-        rec_w = (_skin_recovery_weight(lab, self.skin_model.hue_deg)
-                 if (self.skin_model is not None and abs(self.skin_recovery_deg) > 0.1)
-                 else np.zeros(len(lab)))
+        if self.skin_model is not None and self.cluster_recoveries:
+            w_num = np.zeros(len(lab))
+            w_den = np.zeros(len(lab))
+            rec_w = np.zeros(len(lab))
+            for h_c, sh_c in self.cluster_recoveries:
+                wc = _skin_recovery_weight(lab, h_c)
+                rec_w = np.maximum(rec_w, wc)
+                w_num += wc * sh_c
+                w_den += wc
+            eff_shift = np.where(w_den > 1e-6, w_num / np.maximum(w_den, 1e-6), 0.0)
+            has_rec = True
+        elif self.skin_model is not None and abs(self.skin_recovery_deg) > 0.1:
+            rec_w = _skin_recovery_weight(lab, self.skin_model.hue_deg)
+            eff_shift = self.skin_recovery_deg
+            has_rec = True
+        else:
+            rec_w = np.zeros(len(lab))
+            eff_shift = 0.0
+            has_rec = False
         full_skin_guard = np.maximum(skin_guard, rec_w)
 
         # Selective neutral cast removal on non-skin near-neutral room colours only.
@@ -420,12 +574,11 @@ class GradeModel:
 
         if self.protect and self.skin_model is not None:
             # Healthy skin: locked tightly to input hue via skin_w.
-            # Cast-damaged skin (skin_recovery_deg != 0): uniform smooth hue recovery across
-            # shadows, midtones and forehead specular highlights without chroma desaturation.
+            # Cast-damaged skin: uniform smooth hue recovery across shadows, midtones and highlights.
             w_base = skinmod.smoothstep(0.05, 0.55, skin_w)
-            w_eff = np.maximum(w_base, rec_w) if abs(self.skin_recovery_deg) > 0.1 else w_base
+            w_eff = np.maximum(w_base, rec_w) if has_rec else w_base
             w = PROTECT_AMOUNT * w_eff[:, None]
-            out = (1 - w) * out + w * _protect(lab, out, hue_shift_deg=self.skin_recovery_deg)
+            out = (1 - w) * out + w * _protect(lab, out, hue_shift_deg=eff_shift, mono_relax=self.mono_relax)
 
         # Non-skin bright highlight pink/magenta glare guard (skies/walls ONLY; never touches skin
         # highlights so forehead/cheek speculars stay natural and never turn grey/metallic).
@@ -553,24 +706,26 @@ def _swatch_anchors(model_out, swatches):
                                2, cv2.KMEANS_PP_CENTERS)
     centres = centres.astype(np.float64)
     sw = cs.display709_to_oklab(np.asarray(swatches, dtype=np.float64).reshape(-1, 3))
-    # Soft assignment: a family between two swatches heads for their weighted middle instead of
-    # snapping to one (which would pull it away from the other key colour).
-    dist = np.linalg.norm(centres[:, None, :] - sw[None], axis=-1)              # K x S
+    # Soft assignment: hue/chroma weighted more strongly than L so key colours steer the right sector.
+    w_scale = np.array([1.0, 1.0, 1.0])
+    dist = np.linalg.norm((centres[:, None, :] - sw[None]) * w_scale, axis=-1)  # K x S
     w = np.exp(-0.5 * (dist / ANCHOR_SOFT) ** 2) * (dist < ANCHOR_RADIUS)
     keep = w.sum(axis=1) > 1e-6
     if not keep.any():
         return None
     target = (w[keep] @ sw) / w[keep].sum(axis=1, keepdims=True)
     deltas = (target - centres[keep]) * ANCHOR_AMOUNT
-    deltas[:, 0] *= 0.5                                  # key colours steer hue/chroma more than tone
+    deltas[:, 0] *= 0.65                                 # key colours steer hue/chroma more than tone
     return centres[keep], deltas
 
 
-def build_model(src_rgb, src_skin_mask, src_skin_model, tgt_rgb, tgt_skin_mask, separate, protect, swatches=None):
+def build_model(src_rgb, src_skin_mask, src_skin_model, tgt_rgb, tgt_skin_mask, separate, protect,
+                swatches=None, ref_kind: str = "film_still"):
     """src_rgb: HxWx3 display (pre-balanced). tgt_rgb: Nx3 or HxWx3 display. masks: same leading shape.
     swatches: optional Palette Card key colours (display RGB) used as anchors."""
     s = cs.display709_to_oklab(src_rgb.reshape(-1, 3))
     t = cs.display709_to_oklab(tgt_rgb.reshape(-1, 3))
+    intent = analyze_intent(t, ref_kind=ref_kind)
     sm = src_skin_mask.reshape(-1)
     tm = tgt_skin_mask.reshape(-1) if tgt_skin_mask is not None else np.zeros(len(t), bool)
     neutral_cast = estimate_neutral_cast(s, sm)
@@ -581,28 +736,47 @@ def build_model(src_rgb, src_skin_mask, src_skin_model, tgt_rgb, tgt_skin_mask, 
     if separate and src_skin_model is not None:
         enough_env = (~sm).sum() >= MIN_SAMPLES and (~tm).sum() >= MIN_SAMPLES
         # t_all is unused when the environment gets its own transfer: skip its fit (~0.25 s).
-        t_env = fit_transfer(_subsample(s_clean[~sm]), _subsample(t[~tm])) if enough_env else None
+        t_env = fit_transfer(_subsample(s_clean[~sm]), _subsample(t[~tm]), intent=intent) if enough_env else None
         if t_env is None:
-            t_all = t_env = fit_transfer(_subsample(s_clean), _subsample(t))
+            t_all = t_env = fit_transfer(_subsample(s_clean), _subsample(t), intent=intent)
         if tm.sum() >= MIN_SAMPLES and sm.sum() >= MIN_SAMPLES:
-            t_skin = fit_transfer(_subsample(s[sm]), _subsample(t[tm]))
+            t_skin = fit_transfer(_subsample(s[sm]), _subsample(t[tm]), intent=intent)
+            # Harmonise skin tone curve (75% env / 25% skin) to prevent dark LUT holes while keeping forehead highlights clean
+            t_skin_ly_on_env = np.interp(t_env.lx, t_skin.lx, t_skin.ly)
+            t_skin.lx = t_env.lx
+            t_skin.ly = np.maximum.accumulate(0.75 * t_env.ly + 0.25 * t_skin_ly_on_env)
+            if t_skin.field is not None:
+                t_skin.field[..., 0] *= 0.25
+            if t_skin.field_fine is not None:
+                t_skin.field_fine[..., 0] *= 0.25
         else:
-            t_skin = _hue_keep_transfer(t_env)
+            t_skin = _hue_keep_transfer(t_env, mono_relax=intent.monochrome_score if USE_INTENT_ADAPT else 0.0)
     else:
-        t_all = fit_transfer(_subsample(s_clean), _subsample(t))
+        t_all = fit_transfer(_subsample(s_clean), _subsample(t), intent=intent)
     spec_l0 = float(min(HL_L_RANGE[0], max(0.54, np.percentile(s[:, 0], 95) - 0.05)))
-    rec_deg = skin_corridor_shift_deg(src_skin_model, t, tm if tm.any() else None) if protect else 0.0
+    cl_recs = skin_cluster_recoveries(src_skin_model, t, tm if tm.any() else None) if protect else []
+    if cl_recs:
+        rec_deg = max((sh for _, sh in cl_recs), key=abs)
+    else:
+        rec_deg = skin_corridor_shift_deg(src_skin_model, t, tm if tm.any() else None) if protect else 0.0
+    mono_relax = intent.monochrome_score if USE_INTENT_ADAPT else 0.0
     gm = GradeModel(t_all, t_env, t_skin, src_skin_model, separate, protect,
                     highlight_tint(s_clean, t), neutral_cast=neutral_cast, spec_l0=spec_l0,
-                    skin_recovery_deg=rec_deg)
+                    skin_recovery_deg=rec_deg, mono_relax=mono_relax,
+                    cluster_recoveries=cl_recs or None)
     if swatches:
         gm.anchors = _swatch_anchors(gm.apply(_subsample(s, 20000, seed=4)), swatches)
     return gm
 
 
 # ------------------------------------------------------------------ LUT bake
-GAMUT_SOFT = 0.731    # relative chroma (1 = Rec.709 boundary) where soft compression starts
+GAMUT_SOFT = 0.731    # fallback isotropic relative chroma knee
+GAMUT_SOFT_MID = 0.837  # H4: richer midtone knee (preserves vivid film colours)
+GAMUT_SOFT_POLE = 0.60  # H4: softer knee near dark/bright Rec.709 cusps (anti-banding)
 GAMUT_KMAX = 4.0
+LUT_REG_SLOPE_THR = 3.52
+LUT_REG_STRENGTH = 0.61
+LUT_REG_ITERS = 4
 
 
 def _boundary_scale(lab):
@@ -618,21 +792,62 @@ def _boundary_scale(lab):
 
 
 def _to_display_in_gamut(lab):
-    """OKLab -> Rec.709 display with SOFT chroma compression at constant L and hue.
-
-    Relative chroma r = 1 / boundary scale. Up to GAMUT_SOFT nothing changes; above it r rolls off
-    smoothly toward the boundary, so saturated colours keep their order and the LUT has no corner
-    (v1 clipped chroma exactly at the boundary: node-to-node slopes up to 16x = banding risk)."""
+    """OKLab -> Rec.709 display with SOFT chroma compression at constant L and hue."""
     lab = np.asarray(lab, dtype=np.float64).copy()
     lab[:, 0] = np.clip(lab[:, 0], 0.0, 1.0)
     kb = _boundary_scale(lab)
     r = 1.0 / np.maximum(kb, 1e-9)              # no chroma possible (L at 0 or 1): r huge -> scale ~0
-    span = 1.0 - GAMUT_SOFT
-    u = np.maximum(r - GAMUT_SOFT, 0.0)
-    r2 = np.where(r > GAMUT_SOFT, GAMUT_SOFT + span * u / (u + span), r)
+    if USE_CUSP_GAMUT:
+        L = lab[:, 0]
+        mid_w = skinmod.smoothstep(0.15, 0.35, L) * (1.0 - skinmod.smoothstep(0.70, 0.90, L))
+        knee = GAMUT_SOFT_POLE + (GAMUT_SOFT_MID - GAMUT_SOFT_POLE) * mid_w
+    else:
+        knee = GAMUT_SOFT
+    span = 1.0 - knee
+    u = np.maximum(r - knee, 0.0)
+    r2 = np.where(r > knee, knee + span * u / (u + span), r)
     scale = np.where(r > 1e-12, r2 / np.maximum(r, 1e-12), 1.0)
     lab[:, 1:] *= scale[:, None]
     return cs.rec709_oetf(np.clip(cs.oklab_to_linear(lab), 0, 1))
+
+
+def _regularize_lut(table: np.ndarray, size: int, skin_w: np.ndarray | None = None) -> np.ndarray:
+    """H4: Skin-protected steep-cell Laplacian relaxation + neutral-tube per-axis luminance monotonicity.
+    Never smudges skin LUT nodes; guarantees zero grey-ramp luminance reversals."""
+    t = table.reshape(size, size, size, 3).copy()
+    sk_g = (skinmod.smoothstep(0.05, 0.45, skin_w).reshape(size, size, size)
+            if skin_w is not None else np.zeros((size, size, size), dtype=np.float64))
+    # Enforce per-axis luminance monotonicity inside the neutral tube (all cube corners touching r=g=b)
+    b, g, r = np.meshgrid(np.arange(size), np.arange(size), np.arange(size), indexing="ij")
+    tube = (np.maximum(np.maximum(r, g), b) - np.minimum(np.minimum(r, g), b)) <= 2
+    luma_w = np.array([0.2126, 0.7152, 0.0722])
+    for _ in range(2):
+        for ax in (0, 1, 2):
+            ly = t @ luma_w
+            ly_mono = np.maximum.accumulate(ly, axis=ax)
+            diff = np.where(tube, ly_mono - ly, 0.0)
+            if diff.max() > 1e-6:
+                t = np.clip(t + diff[..., None], 0.0, 1.0)
+
+    for _ in range(LUT_REG_ITERS):
+        node_s = np.zeros((size, size, size), dtype=np.float64)
+        for ax in range(3):
+            d = np.abs(np.diff(t, axis=ax)) * (size - 1)
+            d_max = d.max(axis=-1)
+            pad_a, pad_b = [(0, 0)] * 3, [(0, 0)] * 3
+            pad_a[ax] = (0, 1)
+            pad_b[ax] = (1, 0)
+            node_s = np.maximum(node_s, np.maximum(np.pad(d_max, pad_a, mode="edge"),
+                                                   np.pad(d_max, pad_b, mode="edge")))
+        w = LUT_REG_STRENGTH * skinmod.smoothstep(LUT_REG_SLOPE_THR, LUT_REG_SLOPE_THR + 2.3, node_s) * (1.0 - 0.30 * sk_g)
+        if w.max() < 1e-4:
+            break
+        tp = np.pad(t, ((1, 1), (1, 1), (1, 1), (0, 0)), mode="edge")
+        nb = (tp[0:-2, 1:-1, 1:-1] + tp[2:, 1:-1, 1:-1]
+              + tp[1:-1, 0:-2, 1:-1] + tp[1:-1, 2:, 1:-1]
+              + tp[1:-1, 1:-1, 0:-2] + tp[1:-1, 1:-1, 2:]) / 6.0
+        t = (1.0 - w[..., None]) * t + w[..., None] * nb
+    return t.reshape(-1, 3)
 
 
 def smooth_skin_weight(model: GradeModel, lab, size):
@@ -653,7 +868,10 @@ def bake_lut(model: GradeModel, size: int = lutmod.DEFAULT_SIZE) -> np.ndarray:
     g = lutmod.grid(size)
     lab = cs.display709_to_oklab(g)
     skin_w = smooth_skin_weight(model, lab, size) if model.skin_model is not None else None
-    return lutmod.sanitize(_to_display_in_gamut(model.apply(lab, skin_w)))
+    table = lutmod.sanitize(_to_display_in_gamut(model.apply(lab, skin_w)))
+    if USE_LUT_REG:
+        table = lutmod.sanitize(_regularize_lut(table, size, skin_w))
+    return table
 
 
 CST_LUT_SIZE = 65   # log -> display needs the finer grid (33^3 erred up to 0.079 in highlights)
