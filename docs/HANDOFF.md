@@ -1,4 +1,34 @@
-# Handoff — Tahap 3 (Opus): audit + upgrade color engine
+# Handoff — Tahap 4: koreksi netral selektif + Healthy Skin Corridor + kalibrasi v3
+
+Status 2026-12-06: **Fase 1–4 + perbaikan Healthy Skin Corridor selesai**, di-commit sebagai checkpoint lokal di branch `tahap-4-kalibrasi-v3` (berangkat dari `main` @ `bbffbf3`, belum di-merge ke `main` / belum di-push).
+Laporan perbandingan lengkap: `.audit/v3_comparison/COMPARISON_V2_V3.md` + 21 gambar JPEG 90 % (maks lebar 1920 px) `[Referensi] | [v2 Lama] | [v3 Kalibrasi]`.
+Laporan live AE: `.audit/v3_ae_verify.json`. Dataset kalibrasi & sumber berlisensi: `.calibration_data/SOURCES.md` (gitignored). Total seluruh berkas eksperimen baru hanya **15,3 MB** (`.calibration_data` 12 MB, `.audit/v3_calibrated` 52 KB, `.audit/v3_comparison` 3,2 MB; disk 90 %).
+
+## Tahap 4: yang berubah (hanya `engine/`, `.gitignore`, alat kalibrasi & verifikasi; kontrak tidak berubah)
+| Area | File | Isi |
+|---|---|---|
+| Koreksi netral selektif & Healthy Skin Corridor | `engine/peniruwarna_engine/match.py` | `estimate_neutral_cast` + `_remove_neutral_cast` pada piksel non-kulit mendekati netral dengan penjaga putih bersih (`bright` guard agar hutan S-Log3 tidak ikut terkoreksi); perbaikan `_gate_highlight_hue` + `highlight_tint` agar memfilter target (bukan delta koreksi magenta→hijau); `HL_SPEC_ROLLOFF` dibatasi khusus non-kulit (`1 - full_skin_guard`) sehingga sorotan dahi kulit tidak pernah didesaturasi abu-abu/perak; **Healthy Skin Corridor** (`SKIN_CORRIDOR = (38, 60)` deg): kulit sehat (`clip1`, Fitzpatrick I–VI) tetap terkunci ketat (≤ 5°), sedangkan kulit rusak cast di luar koridor (`clip4` di 13,9° magenta) diputar mulus dengan Gaussian falloff OKLab (`_skin_recovery_weight`, sigma 28°) merata dari shadow ke highlight dahi menuju koridor sehat (~43–54° selaras mood referensi). |
+| Kalibrasi v3 (Fase 2–3) | `engine/peniruwarna_engine/match.py`, `engine/tools/calibrate.py` | 70 kasus bersih penuh warna (40 Train / 30 Holdout terkunci = 42,9 %): 21 kasus lokal, 23 sintetis ground-truth (ColorChecker 24, gradien anti-banding, Fitzpatrick I–VI × 5 cast cahaya, 5 kurva Log S-Log3/V-Log/C-Log3/Apple Log/ARRI LogC4), 26 kasus Wikimedia Commons (CC0/PD/CC-BY, 5 scan sepia tua disaring via eigenvalue minor OKLab). Optimasi 3 tahap (280 LHS + 22 gen DE + Coordinate Polish = 1.045 evaluasi, 73,6 menit via `caffeinate -i`, 8 worker CPU) + uji ablasi 5 kelompok parameter (semua lolos KEEP). |
+| Benchmark & AE | `engine/tools/benchmark.py`, `scripts/ae_verify_v3.py` | Flag `--compact` + `--holdout` di `benchmark.py` (JPEG 90 % maks 1920 px, hapus LUT/PNG sementara, tulis `COMPARISON_V2_V3.md`). Skrip uji live AE 3 skenario (`clip4`, `clip1`, `REAL SLOG`) pakai comp sementara yang dibersihkan otomatis berdasarkan snapshot ID item project. |
+| Tes & hygiene | `engine/tests/test_selective_neutral.py`, `.gitignore` | 12 tes regresi baru (4 ruangan bercast sintetis + ruangan bercast ke referensi warna + `clip4` + `clip1` + `REAL SLOG`). `.calibration_data/` ditambahkan ke `.gitignore`. |
+
+## Bukti verifikasi (2026-12-06, pasca perbaikan Healthy Skin Corridor)
+| Cek | Hasil |
+|---|---|
+| `npm test` | ES3 gate lolos; Node 20/20; Python 146/146 (133 lama + 13 baru termasuk uji koridor sehat & anti-dahi perak) |
+| Holdout Validation Set (30 kasus terkunci, v2 → Fase 1 → v3) | Composite score `4.47770 → 1.20128 → 1.15370` (`winner = v3_calibrated`, seluruh 6 gerbang Holdout lolos); swatch `6.14 → 6.08`; gt_de `2.19 → 2.03`; hi_pink `12.25 % → 2.37 %`; skin corridor/drift rata-rata `7.20° → 2.31°`; grey ramp reversal `21 → 10`; waktu `647/1153 ms` |
+| Benchmark 21 kasus lokal (v2 → v3) | Palet `4.84 → 4.76`, Swatch `5.39 → 5.30`, SWD `2.47 → 2.48`, Tone `4.17 → 4.21`, geser hue kulit `clip1` `1.77° → 1.73°`, hue kulit `clip4` `in→out` `13.9°→18.4°` (v2) menjadi **`13.9°→37.4°`** (v3, masuk koridor sehat), rasio chroma highlight dahi `clip4` **`0.96`** (anti-dahi perak), langit S-Log3 pink `11.26 % → 2.29 %`, netral terang `clip4` pink `88.64 % → 14.40 %`, slope node maks `8.90 → 8.34`, waktu rata-rata/maks `1067/1270 ms → 900/1022 ms` |
+| Live AE 25.3 (`scripts/ae_verify_v3.py`, 3 skenario) | `clip4`: 5 layer, `.ffx` preset, AE vs engine mean `0.00184`, hue kulit `21.65° → 43.79°`, rasio chroma highlight dahi `1.30`, pink 100 % `7.1 %`; `clip1`: 5 layer, AE vs engine `0.00150`, `setStrength(40)` + `setTexture(True)` + `restoreOriginal` lulus; `REAL SLOG`: CST 65³ + Film Match v3 via `.ffx` tanpa dialog, AE vs engine `0.00423`; project items sebelum=sesudah (`9 → 9`, `leftoverNewIds: []`) |
+| Folder read-only & disk | `Film Color Palette/`, `Clip Film/`, `REAL SLOG/` tidak disentuh (guard tes aktif); eksperimen baru 15,3 MB; disk 91 % |
+
+## Catatan jujur untuk review visual
+- Pada `clip4__images.jpg`, `clip4__images_2.jpg`, dan `clip4__images_6.jpg`, bercak dahi abu-abu/perak sudah hilang total (rasio chroma highlight dahi 0,96) dan warna kulit pulih seragam dari shadow rahang hingga sorotan dahi ke koridor kulit natural (~37°–44° di 70 % strength) tanpa menyentuh dinding studio.
+- `clip1` (kulit sehat 44,8°, geser rata-rata 1,73°) dan `slog3` (langit pink 2,29 %) tetap bersih tanpa regresi.
+- Siap untuk review ulang gambar `clip4__*.jpg` oleh user → bila disetujui, commit di `tahap-4-kalibrasi-v3` dan lanjut M3 Opsi 1 (analisis multi-frame 3–5 frame di AE).
+
+---
+
+# Arsip — Tahap 3 (Opus): audit + upgrade color engine
 
 Status 2026-12-06: **Opsi 1 + 2 + 3 selesai**, gambar disetujui user, di-commit di branch `tahap-3-engine-v2`.
 Audit lengkap: `.audit/v1_baseline/CST_AUDIT.md`. Perbandingan: `.audit/v2_comparison/COMPARISON.md` + gambar

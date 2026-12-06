@@ -180,11 +180,22 @@ def skin_metrics(disp, out, ref_hue):
     if mask.sum() < 50:
         return {"faces": len(faces)}
     a, b = lab_of(disp)[mask.reshape(-1)], lab_of(out)[mask.reshape(-1)]
-    ha = np.degrees(np.arctan2(a[:, 2].mean(), a[:, 1].mean()))
-    hb = np.degrees(np.arctan2(b[:, 2].mean(), b[:, 1].mean()))
+    ha = float(np.degrees(np.arctan2(a[:, 2].mean(), a[:, 1].mean())))
+    hb = float(np.degrees(np.arctan2(b[:, 2].mean(), b[:, 1].mean())))
+    lo_c, hi_c = match.SKIN_CORRIDOR if hasattr(match, "SKIN_CORRIDOR") else (38.0, 60.0)
+    corridor_err = 0.0 if (lo_c <= hb <= hi_c) else min(
+        abs((lo_c - hb + 180.0) % 360.0 - 180.0),
+        abs((hi_c - hb + 180.0) % 360.0 - 180.0),
+    )
     d = {"faces": len(faces), "skin_hue_in": ha, "skin_hue_out": hb, "skin_hue_shift": abs((hb - ha + 180) % 360 - 180),
+         "skin_corridor_err": float(corridor_err),
          "skin_dE": float(np.linalg.norm(b.mean(0) - a.mean(0)) * 100),
          "skin_chroma_ratio": float(np.hypot(*b.mean(0)[1:]) / max(np.hypot(*a.mean(0)[1:]), 1e-6))}
+    hi_sk = a[:, 0] > 0.70
+    if hi_sk.sum() >= 30:
+        d["skin_hi_chroma_ratio"] = float(
+            np.hypot(b[hi_sk, 1], b[hi_sk, 2]).mean() / max(np.hypot(a[hi_sk, 1], a[hi_sk, 2]).mean(), 1e-6)
+        )
     if ref_hue is not None:
         d["skin_hue_vs_ref"] = abs((hb - ref_hue + 180) % 360 - 180)
     return d
@@ -238,28 +249,126 @@ def _fit_h(img, h=PANEL_H):
                       interpolation=cv2.INTER_AREA).astype(np.float64)
 
 
-def sheet(panels, path):
+def sheet(panels, path, max_w=None, jpeg_quality=90):
     gap = np.full((PANEL_H + 34, 6, 3), 0.05)
     row = []
     for title, img in panels:
         row += [_label(_fit_h(img), title), gap]
     out = np.concatenate(row[:-1], axis=1)
+    if max_w and out.shape[1] > max_w:
+        s = max_w / out.shape[1]
+        out = cv2.resize(out.astype(np.float32), (max_w, max(1, int(out.shape[0] * s))),
+                         interpolation=cv2.INTER_AREA).astype(np.float64)
     bgr = (np.clip(out[..., ::-1], 0, 1) * 255 + 0.5).astype(np.uint8)
-    cv2.imwrite(path, bgr)
+    if path.lower().endswith((".jpg", ".jpeg")):
+        cv2.imwrite(path, bgr, [cv2.IMWRITE_JPEG_QUALITY, jpeg_quality])
+    else:
+        cv2.imwrite(path, bgr)
 
 
 def save_png(path, rgb):
     cv2.imwrite(path, (np.clip(rgb[..., ::-1], 0, 1) * 255 + 0.5).astype(np.uint8))
 
 
+def write_comparison(cmp_dir, old_tag, new_tag, old_rows, new_rows, holdout_path=None):
+    """Write COMPARISON_V2_V3.md comparing old_tag vs new_tag (+ optional Holdout summary)."""
+    old_map = {r["case"]: r for r in old_rows}
+    L = [
+        f"# Perbandingan {old_tag} vs {new_tag}",
+        "",
+        "Jarak dalam OKLab x100, Film Match 100 % (lebih kecil = lebih mirip referensi). "
+        "Kulit = geser hue kulit pada default panel (70 %, Separate + Protect). "
+        "Banding = % piksel footage di sel LUT > 4x. Pink = % netral terang yang keluar kemerahan.",
+        "Gambar perbandingan di folder ini berformat JPEG kualitas 90 % (lebar maks 1920 px): "
+        "`[Referensi] | [v2 Lama] | [v3 Kalibrasi]`.",
+        "",
+        "## 21 Kasus Lokal",
+        "",
+        "| Kasus | Tone v2->v3 | Palet | Swatch | SWD | Geser hue kulit | Slope p99 | Banding % | Pink % | ms |",
+        "|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for r in new_rows:
+        o = old_map.get(r["case"])
+        if not o:
+            continue
+        og, ng = o["g100"], r["g100"]
+        os_, ns = o["skin"], r["skin"]
+        ou, nu = o["lut"], r["lut"]
+        onh, nnh = o.get("neutral_hi", {}), r.get("neutral_hi", {})
+        sw = "-" if "swatch" not in ng else f"{_f(og.get('swatch'))}->{_f(ng.get('swatch'))}"
+        sk = "-" if "skin_hue_shift" not in ns else f"{_f(os_.get('skin_hue_shift'))}->{_f(ns.get('skin_hue_shift'))}"
+        L.append(
+            f"| {r['case']} | {_f(og['tone'])}->{_f(ng['tone'])} | {_f(og['palette'])}->{_f(ng['palette'])} | "
+            f"{sw} | {_f(og['swd'], 2)}->{_f(ng['swd'], 2)} | {sk} | "
+            f"{_f(ou['foot_slope_p99'])}->{_f(nu['foot_slope_p99'])} | "
+            f"{_f(ou['foot_steep_pct'])}->{_f(nu['foot_steep_pct'])} | "
+            f"{_f(onh.get('hi_pink_pct'))}->{_f(nnh.get('hi_pink_pct'))} | "
+            f"{o['ms']:.0f}->{r['ms']:.0f} |"
+        )
+
+    def avg(rows, fn):
+        vals = [fn(r) for r in rows if fn(r) is not None]
+        return float(np.mean(vals)) if vals else 0.0
+
+    def mx(rows, fn):
+        vals = [fn(r) for r in rows if fn(r) is not None]
+        return float(np.max(vals)) if vals else 0.0
+
+    L += [
+        "",
+        "## Ringkasan 21 Kasus Lokal",
+        "",
+        "| Metrik | v2 Lama | v3 Kalibrasi |",
+        "|---|---|---|",
+        f"| Tone (rata-rata) | {avg(old_rows, lambda r: r['g100']['tone']):.2f} | {avg(new_rows, lambda r: r['g100']['tone']):.2f} |",
+        f"| Palet (rata-rata) | {avg(old_rows, lambda r: r['g100']['palette']):.2f} | {avg(new_rows, lambda r: r['g100']['palette']):.2f} |",
+        f"| Swatch Palette Card (rata-rata) | {avg(old_rows, lambda r: r['g100'].get('swatch')):.2f} | {avg(new_rows, lambda r: r['g100'].get('swatch')):.2f} |",
+        f"| Distribusi warna SWD (rata-rata) | {avg(old_rows, lambda r: r['g100']['swd']):.2f} | {avg(new_rows, lambda r: r['g100']['swd']):.2f} |",
+        f"| Geser hue kulit clip1 (rata-rata, deg) | {avg([r for r in old_rows if r['clip']=='clip1'], lambda r: r['skin'].get('skin_hue_shift')):.2f} | {avg([r for r in new_rows if r['clip']=='clip1'], lambda r: r['skin'].get('skin_hue_shift')):.2f} |",
+        f"| Hue kulit clip4 (in->out rata-rata, deg; koridor sehat 38-60) | {avg([r for r in old_rows if r['clip']=='clip4'], lambda r: r['skin'].get('skin_hue_in')):.1f}->{avg([r for r in old_rows if r['clip']=='clip4'], lambda r: r['skin'].get('skin_hue_out')):.1f} | {avg([r for r in new_rows if r['clip']=='clip4'], lambda r: r['skin'].get('skin_hue_in')):.1f}->{avg([r for r in new_rows if r['clip']=='clip4'], lambda r: r['skin'].get('skin_hue_out')):.1f} |",
+        f"| Rasio chroma highlight dahi clip4 (anti-dahi perak) | - | {avg([r for r in new_rows if r['clip']=='clip4'], lambda r: r['skin'].get('skin_hi_chroma_ratio')):.2f} |",
+        f"| Slope LUT p99 di footage (maks) | {mx(old_rows, lambda r: r['lut']['foot_slope_p99']):.2f} | {mx(new_rows, lambda r: r['lut']['foot_slope_p99']):.2f} |",
+        f"| Piksel di sel curam >4x (maks %) | {mx(old_rows, lambda r: r['lut']['foot_steep_pct']):.2f} | {mx(new_rows, lambda r: r['lut']['foot_steep_pct']):.2f} |",
+        f"| Slope LUT node-ke-node (maks) | {mx(old_rows, lambda r: r['lut']['lut_slope_max']):.2f} | {mx(new_rows, lambda r: r['lut']['lut_slope_max']):.2f} |",
+        f"| Langit S-Log3 pink (rata-rata %) | {avg([r for r in old_rows if r['clip']=='slog3'], lambda r: r['neutral_hi'].get('hi_pink_pct')):.2f} | {avg([r for r in new_rows if r['clip']=='slog3'], lambda r: r['neutral_hi'].get('hi_pink_pct')):.2f} |",
+        f"| Netral terang clip1 pink (rata-rata %) | {avg([r for r in old_rows if r['clip']=='clip1'], lambda r: r['neutral_hi'].get('hi_pink_pct')):.2f} | {avg([r for r in new_rows if r['clip']=='clip1'], lambda r: r['neutral_hi'].get('hi_pink_pct')):.2f} |",
+        f"| Netral terang clip4 pink (rata-rata %) | {avg([r for r in old_rows if r['clip']=='clip4'], lambda r: r['neutral_hi'].get('hi_pink_pct')):.2f} | {avg([r for r in new_rows if r['clip']=='clip4'], lambda r: r['neutral_hi'].get('hi_pink_pct')):.2f} |",
+        f"| Waktu engine (rata-rata / maks ms) | {avg(old_rows, lambda r: r['ms']):.0f} / {mx(old_rows, lambda r: r['ms']):.0f} | {avg(new_rows, lambda r: r['ms']):.0f} / {mx(new_rows, lambda r: r['ms']):.0f} |",
+    ]
+    if holdout_path and os.path.isfile(holdout_path):
+        val = json.load(open(holdout_path))
+        ho = val["holdout"]
+        L += [
+            "",
+            f"## Skor Holdout Validation Set ({ho['v2']['n_cases']} kasus terkunci)",
+            "",
+            "| Metrik Holdout | v2 Lama | Fase 1 | v3 Kalibrasi |",
+            "|---|---|---|---|",
+            f"| Composite score (lebih kecil lebih baik) | {ho['v2']['score']:.5f} | {ho['fase1']['score']:.5f} | {ho['v3']['score']:.5f} |",
+        ]
+        for k in ("tone", "palette", "swd", "swatch", "gt_de", "hi_pink_mean",
+                  "skin_shift_mean", "skin_shift_max", "foot_steep_mean", "foot_p99_mean", "ms_mean"):
+            L.append(f"| {k} | {ho['v2']['metrics'][k]} | {ho['fase1']['metrics'][k]} | {ho['v3']['metrics'][k]} |")
+        L += ["", f"Keputusan gate Holdout: winner = `{val['winner']}` (accepted_v3_params = `{val['accepted_v3_params']}`)."]
+    with open(os.path.join(cmp_dir, "COMPARISON_V2_V3.md"), "w") as f:
+        f.write("\n".join(L) + "\n")
+
+
 # ------------------------------------------------------------------ main
-def run(tag, compare=None):
+def run(tag, compare=None, compact=False, holdout_path=None):
+    import shutil
     root = os.path.join(AUDIT, tag)
-    for sub in ("sheets", "graded", "luts"):
-        os.makedirs(os.path.join(root, sub), exist_ok=True)
+    if compact:
+        os.makedirs(os.path.join(root, "luts"), exist_ok=True)
+    else:
+        for sub in ("sheets", "graded", "luts"):
+            os.makedirs(os.path.join(root, sub), exist_ok=True)
     frames = extract_frames()
     refs = references()
     rows = []
+    cmp_dir = os.path.join(AUDIT, "%s_comparison" % tag.split("_")[0]) if compare else None
+    if cmp_dir:
+        os.makedirs(cmp_dir, exist_ok=True)
     for (cid, fpath, log, gamut), (rid, rpath) in itertools.product(frames, refs):
         case = cid + "__" + rid
         req = {"source": {"framePath": fpath, "colorSpace": {"log": log, "gamut": gamut}},
@@ -295,24 +404,37 @@ def run(tag, compare=None):
             row["cst_lut_err"] = float(np.abs(lutmod.apply(lutmod.read_cube(recipe["layers"]["cstIn"]["lutPath"]), frame)
                                               - cs.cst_to_rec709(frame, log, gamut)).max())
         rows.append(row)
-        save_png(os.path.join(root, "graded", case + ".png"), out70)
-        orig_title = "Footage Asli (%s)" % ("S-Log3" if log != "rec709" else "Rec.709")
-        cst_title = "Setelah CST Rec.709" + (" (identitas)" if log == "rec709" else "")
-        sheet([(orig_title, frame), (cst_title, disp), ("Referensi " + rid, ra.image),
-               ("Hasil peniruwarna %s (70%%)" % tag.split("_")[0], out70)],
-              os.path.join(root, "sheets", case + ".png"))
+        if not compact:
+            save_png(os.path.join(root, "graded", case + ".png"), out70)
+            orig_title = "Footage Asli (%s)" % ("S-Log3" if log != "rec709" else "Rec.709")
+            cst_title = "Setelah CST Rec.709" + (" (identitas)" if log == "rec709" else "")
+            sheet([(orig_title, frame), (cst_title, disp), ("Referensi " + rid, ra.image),
+                   ("Hasil peniruwarna %s (70%%)" % tag.split("_")[0], out70)],
+                  os.path.join(root, "sheets", case + ".png"))
         if compare:
             old = os.path.join(AUDIT, compare, "graded", case + ".png")
             if os.path.isfile(old):
-                cmp_dir = os.path.join(AUDIT, "%s_comparison" % tag.split("_")[0])
-                os.makedirs(cmp_dir, exist_ok=True)
+                ext = ".jpg" if compact else ".png"
+                new_label = "v3 Kalibrasi" if tag.startswith("v3") else ("%s Baru" % tag.split("_")[0])
                 sheet([("Referensi " + rid, ra.image), ("%s Lama" % compare.split("_")[0], ref.load_rgb(old)),
-                       ("%s Baru" % tag.split("_")[0], out70)], os.path.join(cmp_dir, case + ".png"))
+                       (new_label, out70)],
+                      os.path.join(cmp_dir, case + ext),
+                      max_w=1920 if compact else None, jpeg_quality=90)
+        if compact:
+            # Remove temporary LUT/preset files immediately after metrics are recorded to save disk
+            for fn in os.listdir(os.path.join(root, "luts")):
+                os.remove(os.path.join(root, "luts", fn))
         print("%-22s %5.0f ms  palette %.1f -> %.1f  swd %.2f -> %.2f" % (
             case, ms, row["cst"]["palette"], row["g100"]["palette"], row["cst"]["swd"], row["g100"]["swd"]))
+    if compact and os.path.isdir(os.path.join(root, "luts")):
+        shutil.rmtree(os.path.join(root, "luts"))
     with open(os.path.join(root, "metrics.json"), "w") as f:
         json.dump(rows, f, indent=1, default=float)
     write_report(root, tag, rows)
+    if compare and cmp_dir:
+        old_metrics_p = os.path.join(AUDIT, compare, "metrics.json")
+        if os.path.isfile(old_metrics_p):
+            write_comparison(cmp_dir, compare, tag, json.load(open(old_metrics_p)), rows, holdout_path)
     return rows
 
 
@@ -372,5 +494,8 @@ if __name__ == "__main__":
     ap.add_argument("--tag", default="v1_baseline")
     ap.add_argument("--compare", default=None, help="older tag to build [Referensi | lama | baru] sheets")
     ap.add_argument("--engine", default=None, help="engine directory to import (default: this repo)")
+    ap.add_argument("--compact", action="store_true",
+                    help="save comparison sheets as JPEG 90%% max 1920px and delete temp LUTs/PNGs")
+    ap.add_argument("--holdout", default=None, help="optional path to calibration validation.json for report")
     a = ap.parse_args()
-    run(a.tag, a.compare)
+    run(a.tag, a.compare, compact=a.compact, holdout_path=a.holdout)

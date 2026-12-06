@@ -32,11 +32,11 @@ Slice: user opens panel → guided setup → picks reference → Create Grade �
 - Jangkar swatch, gamut mapping lunak, LUT anti-banding. Detail + angka: `docs/HANDOFF.md`.
 
 ## M3 — Grading quality
-- Multi-frame analysis (3–5 frames across the layer) for stable stats.
-- Spatial skin isolation in AE: mask or track matte on `[PW] 04` so skin-coloured objects are not protected by the colour-only LUT.
-- Real log footage tests beyond S-Log3 (V-Log, Apple Log ProRes, Canon, ARRI, BMD) incl. TV-range level check; verify D-Log M against DJI's official LUT / more DJI bodies.
-- Selective neutral correction for strongly tinted rooms (clip4) without moving skin (WB is global; needs a neutral-only LUT term).
-- Optional OCIO path via `ADBE OCIO Color Space Transform` for CST.
+- [x] Selective neutral correction for strongly tinted rooms (`clip4`) + Healthy Skin Corridor + v3 multi-criteria calibration & Holdout validation (checkpoint committed on branch `tahap-4-kalibrasi-v3`).
+- [ ] Multi-frame analysis (3–5 frames across the layer) for stable stats (next priority).
+- [ ] Spatial skin isolation in AE: mask or track matte on `[PW] 04` so skin-coloured objects are not protected by the colour-only LUT.
+- [ ] Real log footage tests beyond S-Log3 (V-Log, Apple Log ProRes, Canon, ARRI, BMD) incl. TV-range level check; verify D-Log M against DJI's official LUT / more DJI bodies.
+- [ ] Optional OCIO path via `ADBE OCIO Color Space Transform` for CST.
 
 ## M4 — Distribution
 - Signed ZXP, installer that runs `setup.sh`, versioned LUT template check per AE release.

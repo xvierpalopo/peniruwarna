@@ -27,3 +27,6 @@ peniruwarna_luts/
 
 # Benchmark / audit output (Tahap 3): local only
 .audit/
+
+# Calibration dataset and checkpoints (Tahap 4): local only
+.calibration_data/
