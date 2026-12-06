@@ -1,6 +1,42 @@
-# Handoff — Tahap 2 (Sonnet) selesai, siap review
+# Handoff — Tahap 3 (Opus): audit + upgrade color engine
 
-Status 2026-12-06: **M2 done, belum di-commit.** Panel produksi Spectrum Dark compact menggantikan placeholder Tahap 1. Detail Tahap 1 ada di bagian bawah.
+Status 2026-12-06: **Opsi 1 + 2 + 3 selesai**, gambar disetujui user, di-commit di branch `tahap-3-engine-v2`.
+Audit lengkap: `.audit/v1_baseline/CST_AUDIT.md`. Perbandingan: `.audit/v2_comparison/COMPARISON.md` + gambar
+`[Referensi | v1 Lama | v2 Baru]`. `.audit/` lokal saja (gitignored). Benchmark ulang:
+`.venv/bin/python engine/tools/benchmark.py --tag v2_upgraded --compare v1_baseline` (`--engine <dir>` untuk engine lain).
+
+## Tahap 3: yang berubah (hanya `engine/`, kontrak aditif, 1 teks panel)
+| Opsi | File | Isi |
+|---|---|---|
+| 1 CST | `colorspace.py`, `data/dlogm_osmo_action6.txt` (+ LICENSE MIT) | Canon Log 2/3 bug double legal-range diperbaiki (ACES v1.2). Baru: ARRI LogC3/AWG3, LogC4/AWG4, BMD Film Gen5/WG Gen5, DJI D-Log (exact). D-Log M = kurva + matriks hasil ukur chart (Osmo Action 6), tetap `approximate`. Bahu filmic (rasional, p-norm 4, path-to-white, soft clip 0.97) ganti clip +3 stop. ACES Reference Gamut Compression. |
+| 1 LUT | `match.py`, `aepreset.py` | CST LUT 65³ (`CST_LUT_SIZE`); `.ffx` menerima n³ apa pun (CLUT diperbesar, offset/ukuran ICC + header sdat diperbaiki). Film Match tetap 33³. Engine menganalisis frame lewat LUT CST yang sama (paritas AE). |
+| 2 Match | `match.py`, `grade.py` | Residual sliced-OT (IDT) di grid OKLab 17³ di atas transfer v1 (hue per keluarga warna), tint sumbu netral per band (split-toning), tint highlight dengan gating hue (tanpa pink/hijau), veto WB Pre-Balance untuk kulit saat Protect aktif (≤ 4°). |
+| 3 Palet/banding | `match.py` | Swatch Palette Card = jangkar warna lunak (`ANCHOR_*`); pemetaan gamut lunak (soft chroma, ganti bisection keras); bobot kulit/lingkungan di-blur di grid LUT (`SKIN_GRID_SIGMA`); slope kurva tone dibatasi di code value (`CODE_SLOPE`); t_all tidak di-fit saat Separate (hemat ~0.3 s). |
+| Kontrak | `contracts/engine.schema.json`, `docs/CONTRACTS.md` | Enum log + `dlog, arri_logc3, arri_logc4, bmdfilm_gen5`; gamut + `dlogm_native, awg3, awg4, bmdwg_gen5` (aditif). |
+| Panel | `cep/js/panel-logic.js` | Hanya teks `APPROXIMATE_CURVE` (D-Log M hasil ukur), diizinkan user. |
+| Tes | `engine/tests/test_cst_v2.py`, `test_match_v2.py`, `test_palette_v3.py` | Regresi: Canon tidak double-scaled, S-Log3 +3 stop tidak clip, split-toning tanpa langit pink, kulit aman dari WB, swatch menarik warna kunci, LUT tanpa lonjakan curam, engine < 2 s. |
+| Alat | `engine/tools/benchmark.py` | Benchmark + contact sheet + metrik. |
+
+## Bukti (2026-12-06)
+| Cek | Hasil |
+|---|---|
+| `npm test` | ES3 gate lolos; Node 20/20; Python 133/133 |
+| Benchmark 21 kasus (v1 → v2) | tone 4.87→4.17, palet 4.89→4.84, SWD 2.71→2.47, swatch 5.35→5.39 (setara), kulit clip4 15.0°→4.5°, sel LUT curam maks 49.6 %→4.3 %, slope node maks 16.4→8.9, langit S-Log3 pink 14.6 %→11.3 %, waktu maks 655→1270 ms |
+| CST S-Log3 LUT vs rumus | 33³ max 0.079 → 65³ max 0.0105 |
+| Live AE 25.3 (comp sementara, `createGrade` asli, lalu dihapus) | clip1 Rec.709: Film Match via `.ffx`, AE vs engine mean 0.0018 (max 0.018); REAL SLOG S-Log3: CST 65³ + Film Match via `.ffx`, mean 0.0024 (max 0.021). Max = pembulatan 8 bpc per layer. Project user tidak diubah. |
+| Folder read-only | tidak disentuh (guard tes aktif) |
+
+## Catatan jujur / sisa
+- clip4 (ruangan bercahaya magenta): netral terang 95 % pink sudah dari sumber. v1 menutupinya lewat WB (kulit ikut bergeser 14°); v2 menahan WB demi kulit, jadi cast sumber tetap. Grade sendiri tidak menambah pink.
+- Swatch metric end-to-end setara v1; jangkar menurunkan jarak ke swatch terdekat (tes), tapi efek rata-ratanya kecil.
+- Waktu engine naik (~0.5 → ~1.1 s), masih < 2 s.
+- D-Log M tetap aproksimasi (data satu kamera). Level video TV-range per kamera belum diverifikasi (tidak ada sampel).
+
+---
+
+# Arsip — Tahap 2 (Sonnet)
+
+Status 2026-12-06: M2 done, di-commit `230fe29`.
 
 ## Tahap 2: yang berubah
 | Area | File | Isi |

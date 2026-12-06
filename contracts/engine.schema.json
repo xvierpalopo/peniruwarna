@@ -184,7 +184,11 @@
             "clog2",
             "clog3",
             "applelog",
-            "dlogm"
+            "dlogm",
+            "dlog",
+            "arri_logc3",
+            "arri_logc4",
+            "bmdfilm_gen5"
           ]
         },
         "gamut": {
@@ -197,7 +201,11 @@
             "redwidegamut",
             "fgamut",
             "cinemagamut",
-            "dgamut"
+            "dgamut",
+            "dlogm_native",
+            "awg3",
+            "awg4",
+            "bmdwg_gen5"
           ]
         }
       }

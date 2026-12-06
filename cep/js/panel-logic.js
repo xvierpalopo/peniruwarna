@@ -51,7 +51,7 @@ const ERROR_TEXT = {
 const WARNING_TEXT = {
   NO_FACE_DETECTED: "Tidak ada wajah di footage. Warna kulit hanya mengikuti kurva tone.",
   NO_REFERENCE_FACE: "Referensi tanpa wajah. Warna kulit tetap seperti aslinya.",
-  APPROXIMATE_CURVE: "D-Log M memakai kurva D-Log (pendekatan). Hasil bisa sedikit meleset.",
+  APPROXIMATE_CURVE: "D-Log M memakai kurva & matriks hasil ukur (Osmo Action 6), bukan rumus resmi DJI. Kamera DJI lain bisa sedikit meleset.",
   LOW_CONFIDENCE: "Tipe referensi kurang pasti. Ganti manual bila badge-nya salah.",
   KIND_OVERRIDDEN: null, /* the user did this on purpose */
 };

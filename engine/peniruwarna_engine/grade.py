@@ -64,12 +64,14 @@ def run_match(req: dict):
     opts = req["options"]
     out = req["output"]
     if cs.LOG_CURVES[log_id].approximate:
-        warnings.append(_warn("APPROXIMATE_CURVE", "%s has no published formula; using the DJI D-Log white-paper curve"
-                              % cs.LOG_CURVES[log_id].label))
+        warnings.append(_warn("APPROXIMATE_CURVE", "%s has no published formula; using a chart-measured curve "
+                              "and matrix (DJI Osmo Action 6)" % cs.LOG_CURVES[log_id].label))
 
-    # 1. Source: camera values -> Rec.709 display (what layer 01 outputs).
+    # 1. Source: camera values -> Rec.709 display through the SAME baked LUT layer 01 applies in AE,
+    #    so the statistics see exactly what After Effects renders.
     frame = _downscale(ref.load_rgb(req["source"]["framePath"]))
-    src_disp = cs.cst_to_rec709(frame, log_id, gamut_id)
+    cst_table = None if cs.is_identity(log_id, gamut_id) else match.bake_cst_lut(log_id, gamut_id)
+    src_disp = frame if cst_table is None else lutmod.apply(cst_table, frame)
     H, W = src_disp.shape[:2]
 
     # 2. Reference.
@@ -91,7 +93,7 @@ def run_match(req: dict):
     pre_mask = skin.skin_mask(src_disp, pre_model)
 
     # 4. Pre-Balance (layer 02), then learn skin in the balanced domain (layer 03 input).
-    pb = match.compute_prebalance(src_disp, pre_mask, tgt)
+    pb = match.compute_prebalance(src_disp, pre_mask, tgt, protect_skin=opts["protectSkin"])
     src_bal = pb.apply(src_disp)
     skin_model = skin.build_model(src_bal, faces) if faces else None
     src_mask = skin.skin_mask(src_bal, skin_model)
@@ -103,7 +105,9 @@ def run_match(req: dict):
                               "Reference has no face: skin keeps its own colour and only follows the tone curve"))
 
     # 5. Film Match model -> LUTs.
-    gm = match.build_model(src_bal, src_mask, skin_model, tgt, tgt_skin, opts["separateSkin"], opts["protectSkin"])
+    anchors = [sw.rgb for sw in ra.swatches] if ra.kind != "film_still" else None
+    gm = match.build_model(src_bal, src_mask, skin_model, tgt, tgt_skin, opts["separateSkin"], opts["protectSkin"],
+                           swatches=anchors)
     table = match.bake_lut(gm)
     os.makedirs(out["dir"], exist_ok=True)
     match_path = os.path.join(out["dir"], out["name"] + "_match.cube")
@@ -111,8 +115,7 @@ def run_match(req: dict):
     match_preset = match_path[:-5] + ".ffx"
     aepreset.write_lut_preset(match_preset, table, out["name"] + "_match")
     cst_path = cst_preset = None
-    if not cs.is_identity(log_id, gamut_id):
-        cst_table = match.bake_cst_lut(log_id, gamut_id)
+    if cst_table is not None:
         cst_path = os.path.join(out["dir"], out["name"] + "_cst.cube")
         lutmod.write_cube(cst_path, cst_table, title="peniruwarna CST %s/%s to Rec709" % (log_id, gamut_id))
         cst_preset = cst_path[:-5] + ".ffx"

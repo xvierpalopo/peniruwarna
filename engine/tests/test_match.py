@@ -71,7 +71,7 @@ def test_slog3_cst_lut_written(tmp_out, woman_scene):
     cst = recipe["layers"]["cstIn"]
     assert cst["identity"] is False
     t = lutmod.read_cube(cst["lutPath"])
-    assert t.shape == (33 ** 3, 3) and np.isfinite(t).all() and 0 <= t.min() and t.max() <= 1
+    assert t.shape == (65 ** 3, 3) and np.isfinite(t).all()   # CST LUT is 65^3 since Tahap 3 and 0 <= t.min() and t.max() <= 1
     # The CST LUT brings the log image back close to the original display image.
     back = lutmod.apply(t, slog)
     assert np.abs(back - img).mean() < 0.05

@@ -24,3 +24,6 @@ peniruwarna_luts/
 
 # macOS
 .DS_Store
+
+# Benchmark / audit output (Tahap 3): local only
+.audit/

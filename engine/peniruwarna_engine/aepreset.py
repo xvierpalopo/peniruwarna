@@ -16,8 +16,9 @@ import struct
 import numpy as np
 
 TEMPLATE_PATH = os.path.join(os.path.dirname(__file__), "..", "templates", "apply_color_lut_33.ffx")
-N = 33
+N = 33                 # grid of the template; presets may carry any n^3 (33 match, 65 CST)
 SDAT_ICC_OFFSET = 28
+SDAT_ICC_SIZE = 16     # sdat header bytes 16..19 repeat the ICC profile size
 DESC_CHARS = 33  # fixed-width slot in the template's ICC 'desc' (keeps ICC layout unchanged)
 
 
@@ -76,13 +77,40 @@ def _icc_tags(icc: bytes):
     return {bytes(icc[132 + 12 * i:136 + 12 * i]): struct.unpack(">II", icc[136 + 12 * i:144 + 12 * i]) for i in range(n)}
 
 
-def _clut_offset(icc: bytes) -> int:
+def _clut_offset(icc: bytes) -> tuple[int, int]:
+    """-> (offset of CLUT samples, grid size)."""
     t = _icc_tags(icc)[b"A2B0"][0]
     assert icc[t:t + 4] == b"mAB ", "unexpected A2B0 type"
     off_clut = struct.unpack(">I", icc[t + 24:t + 28])[0]
     c = t + off_clut
-    assert list(icc[c:c + 3]) == [N, N, N] and icc[c + 16] == 2, "template must be a 33^3 16-bit CLUT"
-    return c + 20
+    n = icc[c]
+    assert list(icc[c:c + 3]) == [n, n, n] and icc[c + 16] == 2, "expected an n^3 16-bit CLUT"
+    return c + 20, n
+
+
+def _resize_clut(icc: bytearray, n: int) -> bytearray:
+    """Return a copy of the template ICC whose A2B0 CLUT has n^3 grid points (A2B0 is the last tag,
+    the CLUT is followed only by the A curves): grow the CLUT, shift the A-curve offset, fix sizes."""
+    tags = _icc_tags(icc)
+    t, tsize = tags[b"A2B0"]
+    assert t + tsize == len(icc) and max(o + s for o, s in tags.values()) == len(icc), "A2B0 must be last"
+    c, old = _clut_offset(icc)
+    if n == old:
+        return icc
+    a_off = struct.unpack(">I", icc[t + 28:t + 32])[0]
+    assert t + a_off == c + old ** 3 * 6 + ((-(old ** 3 * 6)) % 4), "unexpected mAB layout"
+    tail = icc[t + a_off:]
+    data = n ** 3 * 6
+    pad = (-data) % 4
+    out = bytearray(icc[:c]) + bytearray(data + pad) + tail
+    out[c - 20:c - 17] = bytes([n, n, n])
+    struct.pack_into(">I", out, t + 28, (c - t) + data + pad)                  # A curves offset
+    count = struct.unpack(">I", out[128:132])[0]
+    for i in range(count):                                                     # A2B0 tag size
+        if bytes(out[132 + 12 * i:136 + 12 * i]) == b"A2B0":
+            struct.pack_into(">I", out, 140 + 12 * i, len(out) - t)
+    struct.pack_into(">I", out, 0, len(out))                                   # profile size
+    return out
 
 
 def _fix_profile_id(icc: bytearray):
@@ -116,28 +144,30 @@ def extract_icc(blob: bytes) -> bytes:
 def read_clut(blob: bytes) -> np.ndarray:
     """Back to .cube order (red fastest)."""
     icc = extract_icc(blob)
-    c = _clut_offset(icc)
-    vals = np.frombuffer(icc[c:c + N ** 3 * 6], dtype=">u2").astype(np.float64) / 65535.0
-    return vals.reshape(N, N, N, 3).transpose(2, 1, 0, 3).reshape(-1, 3)
+    c, n = _clut_offset(icc)
+    vals = np.frombuffer(icc[c:c + n ** 3 * 6], dtype=">u2").astype(np.float64) / 65535.0
+    return vals.reshape(n, n, n, 3).transpose(2, 1, 0, 3).reshape(-1, 3)
 
 
 # ----------------------------------------------------------------- public
 def build_lut_preset(table: np.ndarray, name: str) -> bytes:
-    """table: (33^3, 3) in .cube order. name: shown in AE as 'Using: <name>.cube'."""
-    assert table.shape == (N ** 3, 3)
+    """table: (n^3, 3) in .cube order (n = 33 or 65). name: shown in AE as 'Using: <name>.cube'."""
+    n = round(len(table) ** (1 / 3))
+    assert table.shape == (n ** 3, 3) and 2 <= n <= 255
     with open(TEMPLATE_PATH, "rb") as f:
         tree = parse(f.read())
     # 1. Swap CLUT inside the embedded ICC profile.
     sdat = _sdat(tree)
     data = bytearray(sdat[1])
     size = struct.unpack(">I", data[SDAT_ICC_OFFSET:SDAT_ICC_OFFSET + 4])[0]
-    icc = bytearray(data[SDAT_ICC_OFFSET:SDAT_ICC_OFFSET + size])
-    c = _clut_offset(icc)
-    clut = np.clip(table, 0, 1).reshape(N, N, N, 3).transpose(2, 1, 0, 3).reshape(-1)  # R slowest
-    icc[c:c + N ** 3 * 6] = np.round(clut * 65535).astype(">u2").tobytes()
+    icc = _resize_clut(bytearray(data[SDAT_ICC_OFFSET:SDAT_ICC_OFFSET + size]), n)
+    c, _ = _clut_offset(icc)
+    clut = np.clip(table, 0, 1).reshape(n, n, n, 3).transpose(2, 1, 0, 3).reshape(-1)  # R slowest
+    icc[c:c + n ** 3 * 6] = np.round(clut * 65535).astype(">u2").tobytes()
     _set_desc(icc, name + ".cube")
     _fix_profile_id(icc)
-    data[SDAT_ICC_OFFSET:SDAT_ICC_OFFSET + size] = icc
+    data = data[:SDAT_ICC_OFFSET] + icc + data[SDAT_ICC_OFFSET + size:]
+    struct.pack_into(">I", data, SDAT_ICC_SIZE, len(icc))
     # 2. Write back (same size) and rename the LUT parameter label.
     for parent in _walk(tree[2]):
         if isinstance(parent, list):

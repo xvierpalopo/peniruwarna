@@ -15,7 +15,7 @@ Milestones are vertical slices: each one runs end to end (engine → bridge → 
 - [x] Highlight protection (neutral highlights, WB veto/headroom) after review on real S-Log3.
 - [x] Verified live in AE 25.3: panel loads, Create Grade from the panel, AE render = engine prediction (mean abs diff 0.0017).
 
-## M2 — Production panel UI (Tahap 2, Sonnet) — DONE 2026-12-06 (belum di-commit)
+## M2 — Production panel UI (Tahap 2, Sonnet) — DONE 2026-12-06 (commit 230fe29)
 Slice: user opens panel → guided setup → picks reference → Create Grade → tweaks strength live.
 - Spectrum Dark compact UI (see `CLAUDE.md`), onboarding driven by the pre-flight `checks[].fix`.
 - Reference picker with thumbnails, detected kind + override, swatch preview, face count.
@@ -25,10 +25,17 @@ Slice: user opens panel → guided setup → picks reference → Create Grade �
 - Optional (belum): show `previewPath` before/after inside the panel.
 - Done: Spectrum Dark panel, Setup checklist, drag & drop, Quick Library, `setStrength` / `setTexture`, friendly errors, README. Hardening: Restore/Create never delete a `[PW] Graded` precomp (footage lives inside).
 
+## M2.5 — Engine accuracy (Tahap 3, Opus) — DONE 2026-12-06 (branch tahap-3-engine-v2)
+- Audit CST vs ACES/vendor (`.audit/v1_baseline/CST_AUDIT.md`); Canon fix; ARRI LogC3/4, BMD Gen5, D-Log; D-Log M hasil ukur.
+- Filmic shoulder + gamut compression; CST LUT 65³ lewat `.ffx`.
+- Hue-specific transfer (sliced OT), split-toning, highlight tint tanpa pink, WB aman untuk kulit.
+- Jangkar swatch, gamut mapping lunak, LUT anti-banding. Detail + angka: `docs/HANDOFF.md`.
+
 ## M3 — Grading quality
 - Multi-frame analysis (3–5 frames across the layer) for stable stats.
 - Spatial skin isolation in AE: mask or track matte on `[PW] 04` so skin-coloured objects are not protected by the colour-only LUT.
-- Real log footage tests (S-Log3, V-Log, Apple Log ProRes); verify D-Log M against DJI's official LUT.
+- Real log footage tests beyond S-Log3 (V-Log, Apple Log ProRes, Canon, ARRI, BMD) incl. TV-range level check; verify D-Log M against DJI's official LUT / more DJI bodies.
+- Selective neutral correction for strongly tinted rooms (clip4) without moving skin (WB is global; needs a neutral-only LUT term).
 - Optional OCIO path via `ADBE OCIO Color Space Transform` for CST.
 
 ## M4 — Distribution

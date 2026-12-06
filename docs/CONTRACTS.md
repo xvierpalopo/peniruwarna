@@ -28,6 +28,7 @@ GradeRecipe `layers`:
 - `cstIn {identity, lutPath, presetPath, from, to:"rec709"}`
 - `preBalance {exposureStops, wbGains[3], channelStops[3], bypassLinear:true}`
 - `filmMatch {lutPath, presetPath, lutSize:33, strength, opacity}` (opacity = strength × 100)
+- The CST LUT (`cstIn.lutPath` / `presetPath`) is 65³ since Tahap 3 (33³ erred up to 0.079 in log highlights); the match LUT stays 33³.
 - `skinTweak {separateSkin, protectSkin, active, skinHueDeg, referenceSkinHueDeg}`
 - `filmTexture {enabled:false, grainIntensity, glowRadius, glowIntensity}`
 
