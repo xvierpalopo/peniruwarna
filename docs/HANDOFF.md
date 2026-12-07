@@ -1,4 +1,29 @@
-# Handoff — Tahap 5: Deep Color Engine v4 (merged & pushed ke `origin/main` @ `a27518e`)
+# Handoff — Tahap 5.1: Deep Color Engine v4.1 Polish & Deep Calibration (merged & pushed ke `origin/main` @ `2e0aa26`)
+
+Status 2026-12-07: **Deep Color Engine v4.1 sudah di-ACC visual, di-merge dari `tahap-5-1-v4-polish` ke `main`, dan di-push ke `origin/main`**.
+Laporan perbandingan lengkap: `.audit/v4_1_comparison/COMPARISON_V4_V41.md` + 42 gambar lokal + 4 gambar stress-test (monokrom, `swatch_only`, moody/pastel) JPEG 90 % maks lebar 1920 px `[Referensi] | [v4 Sebelumnya] | [v4.1 Baru]`.
+Catatan tindak lanjut kecil: pada referensi monokrom murni di kekuatan panel default 70 %, 30 % campuran footage asli non-kulit masih menyisakan sedikit warna asli; dapat dipertimbangkan untuk perbaikan kecil di sesi mendatang bila diperlukan.
+
+## Tahap 5.1: yang berubah (hanya `engine/`, tes, alat benchmark/kalibrasi; kontrak & UI tidak berubah)
+| Area | File | Isi |
+|---|---|---|
+| Global Tone & Skin Harmonization | `engine/peniruwarna_engine/match.py` | Kurva tone `t_env` dan `t_skin` ditambatkan ke kurva tone global satu frame yang tidak bias (`global_tc`), lalu `t_skin` dipadukan melalui `SKIN_TONE_BLEND = 0.25026` — menyembuhkan regresi terang pada `clip4` di referensi gelap (`images_4`/`images_5`) tanpa merusak kemenangan v4 di `arri_4s`, `arri_7s`, dan `clip1`. |
+| Cast-Damaged Skin Recovery | `engine/peniruwarna_engine/match.py` | `SKIN_CORRIDOR_CENTER = 51.5`, `SKIN_REC_COMPRESS = 0.65`, `PROTECT_AMOUNT = 0.96`: kompresi sebaran hue lembut khusus kulit rusak cast menuju koridor sehat sehingga pink highlight dahi `clip4` turun drastis (`15.58 % -> 0.49 %`) sambil menjaga rasio chroma highlight dahi `0.93` (nol efek dahi perak) dan tidak menyentuh kulit sehat. |
+| Desaturated/Cool Obedience | `engine/peniruwarna_engine/match.py` | `neutral_tints` meredam retensi chroma input mentah proporsional terhadap `desat_score` (`DESAT_NEUTRAL_DAMP = 0.50`), ditambah kompresi halus chroma non-kulit menuju tint band referensi (`DESAT_ENV_PULL = 0.98`, `DESAT_CEIL_MULT = 1.31763`) serta pelunakan ringan `DESAT_SKIN_RELAX = 0.13493`. |
+| Deep Calibration & Benchmark | `engine/tools/calibrate_v41.py`, `benchmark.py`, `engine/tests/test_v4_deep_color.py` | Optimasi dua tahap 220,4 menit (`caffeinate -i`, 888 evaluasi, 8 worker: LHS + DE + penyaringan sensitivitas + Hooke-Jeeves/Nelder-Mead pada 4 basin + ablasi 6 grup); 3 tes TDD baru v4.1; dukungan label header & tabel Holdout v4.1 di `benchmark.py`. |
+
+## Bukti verifikasi Tahap 5.1 (2026-12-07)
+| Cek | Hasil |
+|---|---|
+| `npm test` | ES3 gate lolos; Node 20/20; Python 156/156 (153 lama + 3 baru v4.1) |
+| Locked Holdout Expanded (39 kasus, v4 -> v4.1) | Composite v4.1 `0.74296 -> 0.61787` (orig v4 metric `1.53440 -> 1.41547`, orig30 `1.06864 -> 0.94133`, 6/6 gate lolos, `winner = v4_1_calibrated`); tone `4.69 -> 3.58`, palet `4.84 -> 4.35`, SWD `3.22 -> 2.63`, cast_tone `4.23 -> 3.08`, cast_pink `7.6 % -> 0.04 %`, desat_over `1.34 -> 0.94`, skin `2.96° -> 2.44°`, ramp_rev `0 -> 0`, waktu `2018 / 3278 ms` |
+| Benchmark 42 kasus lokal (v4 -> v4.1) | Tone `4.27 -> 3.54`, palet `5.48 -> 5.02`, swatch `5.48 -> 5.30`, SWD `2.68 -> 2.36`, `clip4` pink `15.58 % -> 0.49 %`, `clip4__images_4` tone `4.6 -> 2.3` / pink `21.0 % -> 1.3 %`, `clip4__images_5` tone `3.2 -> 1.5` / pink `23.4 % -> 0.0 %`, `arri_4s__images_5` tone `1.6 -> 0.8` / palet `2.7 -> 2.1`, dahi `clip4` `0.93` (nol perak), waktu `2895 / 4127 ms` |
+| Live AE 25.3 (`scripts/ae_verify_v4.py`, 5 klip) | `clip4` diff `0.00173` (kulit `21.75° -> 46.9°`, dahi `1.298`); `clip1` diff `0.00143` (+kontrol & restore); `slog3` hutan diff `0.00381`; `waterfall` S-Log3 8-bit diff `0.00195`; `arri_logc3` diff `0.00245` (7 wajah); `allPassed: true`, `leftoverNewIds: []`, project items `0 -> 0` |
+| Disk & Read-Only | Artefak baru v4.1 `6.6 MB` (SSD 90 %, 45 GiB bebas); folder fixture `REAL SLOG/`, `Clip Film/`, `Film Color Palette/` 100 % utuh |
+
+---
+
+# Arsip — Tahap 5: Deep Color Engine v4 (merged & pushed ke `origin/main` @ `a27518e`)
 
 Status 2026-12-07: **Save-point pertama v4 sudah di-merge ke `main` dan di-push ke `https://github.com/xvierpalopo/peniruwarna.git` (`origin/main`)**.
 Catatan tindak lanjut sesi berikutnya (setelah restart MacBook): perbaiki regresi kecil `clip4` yang sedikit lebih terang pada referensi gelap (`images_4`/`images_5`/`images_6`) di sesi terpisah.
