@@ -276,24 +276,27 @@ def save_png(path, rgb):
     cv2.imwrite(path, (np.clip(rgb[..., ::-1], 0, 1) * 255 + 0.5).astype(np.uint8))
 
 
-def write_comparison(cmp_dir, old_tag, new_tag, old_rows, new_rows, holdout_path=None):
-    """Write COMPARISON_V2_V3.md comparing old_tag vs new_tag (+ optional Holdout summary)."""
+def write_comparison(cmp_dir, old_tag, new_tag, old_rows, new_rows, holdout_path=None,
+                     old_label=None, new_label=None, cmp_report=None):
+    """Write COMPARISON markdown comparing old_tag vs new_tag (+ optional Holdout summary)."""
     old_map = {r["case"]: r for r in old_rows}
     old_ver = old_tag.split("_")[0]
     new_ver = new_tag.split("_")[0]
-    fname = f"COMPARISON_{old_ver.upper()}_{new_ver.upper()}.md"
+    old_hdr = old_label or f"{old_ver} Lama"
+    new_hdr = new_label or f"{new_ver} Baru"
+    fname = cmp_report or f"COMPARISON_{old_ver.upper()}_{new_ver.upper()}.md"
     L = [
-        f"# Perbandingan {old_tag} vs {new_tag}",
+        f"# Perbandingan {old_hdr} vs {new_hdr}",
         "",
         "Jarak dalam OKLab x100, Film Match 100 % (lebih kecil = lebih mirip referensi). "
         "Kulit = geser hue kulit pada default panel (70 %, Separate + Protect). "
         "Banding = % piksel footage di sel LUT > 4x. Pink = % netral terang yang keluar kemerahan.",
         f"Gambar perbandingan di folder ini berformat JPEG kualitas 90 % (lebar maks 1920 px): "
-        f"`[Referensi] | [{old_ver} Lama] | [{new_ver} Baru]`.",
+        f"`[Referensi] | [{old_hdr}] | [{new_hdr}]`.",
         "",
         f"## {len(new_rows)} Kasus Lokal",
         "",
-        f"| Kasus | Tone {old_ver}->{new_ver} | Palet | Swatch | SWD | Geser hue kulit | Slope p99 | Banding % | Pink % | ms |",
+        f"| Kasus | Tone {old_hdr}->{new_hdr} | Palet | Swatch | SWD | Geser hue kulit | Slope p99 | Banding % | Pink % | ms |",
         "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in new_rows:
@@ -327,7 +330,7 @@ def write_comparison(cmp_dir, old_tag, new_tag, old_rows, new_rows, holdout_path
         "",
         f"## Ringkasan {len(new_rows)} Kasus Lokal",
         "",
-        f"| Metrik | {old_ver} Lama | {new_ver} Kalibrasi |",
+        f"| Metrik | {old_hdr} | {new_hdr} |",
         "|---|---|---|",
         f"| Tone (rata-rata) | {avg(old_rows, lambda r: r['g100']['tone']):.2f} | {avg(new_rows, lambda r: r['g100']['tone']):.2f} |",
         f"| Palet (rata-rata) | {avg(old_rows, lambda r: r['g100']['palette']):.2f} | {avg(new_rows, lambda r: r['g100']['palette']):.2f} |",
@@ -346,7 +349,26 @@ def write_comparison(cmp_dir, old_tag, new_tag, old_rows, new_rows, holdout_path
     ]
     if holdout_path and os.path.isfile(holdout_path):
         val = json.load(open(holdout_path))
-        if "holdout_expanded" in val:
+        if "holdout_v41" in val:
+            ho = val["holdout_v41"]
+            ho_orig = val["holdout_orig_metric"]
+            ho30 = val["holdout_orig30"]
+            L += [
+                "",
+                f"## Skor Holdout Validation Set ({ho['v4_main']['n_cases']} kasus terkunci)",
+                "",
+                "| Metrik Holdout | v4 (main) | v4.1 Pre-Cal | v4.1 Kalibrasi |",
+                "|---|---|---|---|",
+                f"| Composite v4.1 (lebih kecil lebih baik) | {ho['v4_main']['score']:.5f} | {ho['v41_pre_cal']['score']:.5f} | {ho['v41_calibrated']['score']:.5f} |",
+                f"| Composite orig v4 (39 kasus) | {ho_orig['v4_main']['score']:.5f} | {ho_orig['v41_pre_cal']['score']:.5f} | {ho_orig['v41_calibrated']['score']:.5f} |",
+                f"| Composite orig v4 (30 kasus lama) | {ho30['v4_main']['score']:.5f} | {ho30['v41_pre_cal']['score']:.5f} | {ho30['v41_calibrated']['score']:.5f} |",
+            ]
+            for k in ("tone", "palette", "swd", "swatch", "gt_de", "cast_smh", "cast_tone", "cast_pink",
+                      "desat_c90_over", "hi_pink_mean", "skin_shift_mean", "skin_c_dev",
+                      "foot_steep_mean", "foot_p99_mean", "ramp_rev", "ms_mean"):
+                L.append(f"| {k} | {ho['v4_main']['metrics'][k]} | {ho['v41_pre_cal']['metrics'][k]} | {ho['v41_calibrated']['metrics'][k]} |")
+            L += ["", f"Keputusan gate Holdout: winner = `{val['winner']}` (accepted_v41 = `{val['accepted_v41']}`)."]
+        elif "holdout_expanded" in val:
             ho = val["holdout_expanded"]
             L += [
                 "",
@@ -379,7 +401,8 @@ def write_comparison(cmp_dir, old_tag, new_tag, old_rows, new_rows, holdout_path
 
 
 # ------------------------------------------------------------------ main
-def run(tag, compare=None, compact=False, holdout_path=None):
+def run(tag, compare=None, compact=False, holdout_path=None,
+        cmp_dir_name=None, old_label=None, new_label=None, cmp_report=None):
     import shutil
     root = os.path.join(AUDIT, tag)
     if compact:
@@ -390,7 +413,7 @@ def run(tag, compare=None, compact=False, holdout_path=None):
     frames = extract_frames()
     refs = references()
     rows = []
-    cmp_dir = os.path.join(AUDIT, "%s_comparison" % tag.split("_")[0]) if compare else None
+    cmp_dir = os.path.join(AUDIT, cmp_dir_name or ("%s_comparison" % tag.split("_")[0])) if compare else None
     if cmp_dir:
         os.makedirs(cmp_dir, exist_ok=True)
     for (cid, fpath, log, gamut), (rid, rpath) in itertools.product(frames, refs):
@@ -439,9 +462,10 @@ def run(tag, compare=None, compact=False, holdout_path=None):
             old = os.path.join(AUDIT, compare, "graded", case + ".png")
             if os.path.isfile(old):
                 ext = ".jpg" if compact else ".png"
-                new_label = "v3 Kalibrasi" if tag.startswith("v3") else ("%s Baru" % tag.split("_")[0])
-                sheet([("Referensi " + rid, ra.image), ("%s Lama" % compare.split("_")[0], ref.load_rgb(old)),
-                       (new_label, out70)],
+                old_lbl = old_label or ("%s Lama" % compare.split("_")[0])
+                new_lbl = new_label or ("v3 Kalibrasi" if tag.startswith("v3") else ("%s Baru" % tag.split("_")[0]))
+                sheet([("Referensi " + rid, ra.image), (old_lbl, ref.load_rgb(old)),
+                       (new_lbl, out70)],
                       os.path.join(cmp_dir, case + ext),
                       max_w=1920 if compact else None, jpeg_quality=90)
         if compact:
@@ -458,7 +482,8 @@ def run(tag, compare=None, compact=False, holdout_path=None):
     if compare and cmp_dir:
         old_metrics_p = os.path.join(AUDIT, compare, "metrics.json")
         if os.path.isfile(old_metrics_p):
-            write_comparison(cmp_dir, compare, tag, json.load(open(old_metrics_p)), rows, holdout_path)
+            write_comparison(cmp_dir, compare, tag, json.load(open(old_metrics_p)), rows, holdout_path,
+                             old_label=old_label, new_label=new_label, cmp_report=cmp_report)
     return rows
 
 
@@ -521,5 +546,10 @@ if __name__ == "__main__":
     ap.add_argument("--compact", action="store_true",
                     help="save comparison sheets as JPEG 90%% max 1920px and delete temp LUTs/PNGs")
     ap.add_argument("--holdout", default=None, help="optional path to calibration validation.json for report")
+    ap.add_argument("--cmp-dir", default=None, help="custom comparison output directory name under .audit/")
+    ap.add_argument("--old-label", default=None, help="custom header label for old version panel")
+    ap.add_argument("--new-label", default=None, help="custom header label for new version panel")
+    ap.add_argument("--cmp-report", default=None, help="custom comparison markdown filename")
     a = ap.parse_args()
-    run(a.tag, a.compare, compact=a.compact, holdout_path=a.holdout)
+    run(a.tag, a.compare, compact=a.compact, holdout_path=a.holdout,
+        cmp_dir_name=a.cmp_dir, old_label=a.old_label, new_label=a.new_label, cmp_report=a.cmp_report)

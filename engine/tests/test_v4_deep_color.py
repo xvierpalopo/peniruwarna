@@ -4,11 +4,12 @@ import subprocess
 import numpy as np
 import pytest
 
-from conftest import SLOG_DIR, fixture
+from conftest import CLIP_DIR, SLOG_DIR, fixture
 from peniruwarna_engine import colorspace as cs, grade, lut as lutmod, match, reference as ref, skin
 
 WATERFALL = SLOG_DIR / "9960514-hd_1920_1080_30fps.mp4"
 ARRI_MOV = SLOG_DIR / "Skin Colour.mov"
+CLIP4_MOV = CLIP_DIR / "4.mp4"
 
 
 def _img(lab, h, w):
@@ -168,3 +169,97 @@ def test_real_arri_logc3_multi_race_skin(tmp_out):
     recipe, _ = grade.run_match(req)
     assert len(recipe["source"]["faces"]) >= 2
     assert recipe["layers"]["skinTweak"]["active"] is True
+
+
+@pytest.mark.skipif(not CLIP4_MOV.exists(), reason="Clip Film/4.mp4 not present")
+@pytest.mark.parametrize("ref_name", ["images (4).jpeg", "images (5).jpeg"])
+def test_v41_clip4_dark_cool_tone_and_low_pink_no_silver_forehead(tmp_out, ref_name):
+    """v4.1: clip4 on dark/cool references must follow moody tone (<3.0), keep pink low (<16%),
+    recover skin into healthy corridor, and preserve forehead highlight chroma (>=0.75)."""
+    frame = tmp_out / "clip4_v41.png"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "3.0", "-i", str(CLIP4_MOV), "-frames:v", "1",
+                    "-vf", "scale='min(1920,iw)':-2", str(frame)], check=True)
+    req = {
+        "source": {"framePath": str(frame), "colorSpace": {"log": "rec709", "gamut": "rec709"}},
+        "reference": {"path": fixture(ref_name), "kind": "auto"},
+        "options": {"strength": 0.7, "separateSkin": True, "protectSkin": True},
+        "output": {"dir": str(tmp_out), "name": "c4_v41"},
+    }
+    recipe, _ = grade.run_match(req)
+    disp = grade._downscale(ref.load_rgb(str(frame)))
+    gains = 2.0 ** np.array(recipe["layers"]["preBalance"]["channelStops"])
+    bal = np.clip(disp * gains, 0, 1)
+    table = lutmod.read_cube(recipe["layers"]["filmMatch"]["lutPath"])
+    out100 = lutmod.apply(table, bal)
+    out70 = bal + 0.7 * (out100 - bal)
+
+    ra = ref.analyze(fixture(ref_name), "auto")
+    tgt, _ = ra.target(None)
+    tl = cs.display709_to_oklab(tgt.reshape(-1, 3))
+    li = cs.display709_to_oklab(disp.reshape(-1, 3))
+    lo = cs.display709_to_oklab(out100.reshape(-1, 3))
+    pct = np.linspace(5, 95, 19)
+    tone = float(np.abs(np.percentile(lo[:, 0], pct) - np.percentile(tl[:, 0], pct)).mean() * 100.0)
+    m_hi = (li[:, 0] > 0.70) & (np.hypot(li[:, 1], li[:, 2]) < 0.04)
+    pink = float(((lo[m_hi, 1] > 0.02) & (lo[m_hi, 1] > lo[m_hi, 2])).mean() * 100.0)
+
+    faces = skin.detect_faces(disp)
+    sm = skin.build_model(disp, faces)
+    mask = skin.skin_mask(disp, sm).reshape(-1)
+    a_sk = li[mask]
+    b70 = cs.display709_to_oklab(out70.reshape(-1, 3))[mask]
+    hb70 = _hue(b70)
+    hi_m = a_sk[:, 0] > 0.70
+    hi_c_ratio = float(np.hypot(b70[hi_m, 1], b70[hi_m, 2]).mean() / max(np.hypot(a_sk[hi_m, 1], a_sk[hi_m, 2]).mean(), 1e-6))
+
+    assert tone < 3.0, f"clip4 {ref_name}: tone {tone:.2f} >= 3.0"
+    assert pink < 16.0, f"clip4 {ref_name}: pink {pink:.1f}% >= 16%"
+    assert 34.0 <= hb70 <= 58.0, f"clip4 {ref_name}: hb70 {hb70:.1f} out of corridor"
+    assert hi_c_ratio >= 0.75, f"clip4 {ref_name}: forehead chroma crushed ({hi_c_ratio:.2f})"
+
+
+def test_v41_desaturated_cool_ref_obedience_nonskin_while_skin_natural():
+    """v4.1: On strongly desaturated/cool references, non-skin saturated blues/greens must fade
+    obediently toward the cool pale palette while protected skin stays natural."""
+    rng = np.random.default_rng(41)
+    h, w = 140, 180
+    src = np.zeros((h, w, 3))
+    # Left half: vivid blue denim; Right half: vivid green foliage
+    src[:, :90, 0] = rng.uniform(0.28, 0.52, (h, 90))
+    src[:, :90, 1] = -0.018 + rng.normal(0, 0.004, (h, 90))
+    src[:, :90, 2] = -0.065 + rng.normal(0, 0.005, (h, 90))
+    src[:, 90:, 0] = rng.uniform(0.35, 0.65, (h, 90))
+    src[:, 90:, 1] = -0.055 + rng.normal(0, 0.005, (h, 90))
+    src[:, 90:, 2] = 0.085 + rng.normal(0, 0.005, (h, 90))
+    # Center: healthy skin patch
+    smask = np.zeros((h, w), bool)
+    smask[35:105, 60:120] = True
+    src[smask, 0] = 0.60 + rng.normal(0, 0.02, smask.sum())
+    src[smask, 1] = 0.052 + rng.normal(0, 0.004, smask.sum())
+    src[smask, 2] = 0.052 + rng.normal(0, 0.004, smask.sum())
+    src_img = _img(src, h, w)
+
+    # Strongly desaturated cool slate reference (like images_5: p90_c ~ 0.018)
+    tgt = np.zeros((h, w, 3))
+    tgt[..., 0] = rng.uniform(0.18, 0.62, (h, w))
+    tgt[..., 1] = -0.010 + rng.normal(0, 0.003, (h, w))
+    tgt[..., 2] = -0.006 + rng.normal(0, 0.003, (h, w))
+    tgt_img = _img(tgt, h, w)
+
+    mean, cov = skin._robust_stats(cs.display709_to_oklab(src_img)[smask])
+    sm = skin.SkinModel(mean, cov, [])
+    gm = match.build_model(src_img, smask, sm, tgt_img, None, separate=True, protect=True)
+    table = match.bake_lut(gm)
+    out100 = lutmod.apply(table, src_img)
+    out70 = src_img + 0.7 * (out100 - src_img)
+
+    lo100 = cs.display709_to_oklab(out100.reshape(-1, 3))
+    env = ~smask.reshape(-1)
+    env_c90 = float(np.percentile(np.hypot(lo100[env, 1], lo100[env, 2]), 90))
+    assert env_c90 < 0.024, f"Non-skin stayed too saturated on pale cool ref: env_c90={env_c90:.4f}"
+
+    a_sk = cs.display709_to_oklab(src_img[smask])
+    b_sk = cs.display709_to_oklab(out70[smask])
+    c_ratio = float(np.hypot(*b_sk.mean(0)[1:]) / max(np.hypot(*a_sk.mean(0)[1:]), 1e-6))
+    assert _hue_dist(_hue(b_sk), _hue(a_sk)) <= 4.5
+    assert 0.72 <= c_ratio <= 1.20, f"Protected skin chroma unnatural: {c_ratio:.2f}"
